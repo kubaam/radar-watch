@@ -9,9 +9,10 @@ Android aplikace, která běží pořád na pozadí a za jízdy česky hlásí r
 | GPS + databáze | Pevné radary, semafory s kamerou, úseková měření, úseky vyhrazené pro mobilní radary | Hlavní zdroj, přesný tak, jak jsou přesná data |
 | Vlastní hlášení | Místa uložená tlačítkem „Radar tady“ | Jen v tomto telefonu |
 | Kamera (volitelná, výchozí stav vypnuto) | Cedule „Měření rychlosti“, „Úsekové měření“, „Radar“ (čtení textu přímo v telefonu) | Doplněk, telefon musí být v držáku |
+| Waze a další navigace (volitelné) | Hlídky a radary nahlášené řidiči, přečtené z oznámení aplikací Waze, Mapy Google, Mapy.com, Radarbot, Sygic a TomTom AmiGO ve stejném telefonu | Neověřeno se skutečnou navigací: záleží, zda aplikace oznámení o hlídce vůbec pošle |
 | Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Gatsometer, Redflex, Tattile a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
 
-**Co telefon neumí:** zachytit samotný radarový paprsek (24 a 34 GHz) ani laser. Žádný telefon na to nemá přijímač. Mobilní hlídku mimo známé místo proto aplikace nepozná.
+**Co telefon neumí:** zachytit samotný radarový paprsek (24 a 34 GHz) ani laser. Žádný telefon na to nemá přijímač. Mobilní hlídku mimo známé místo proto aplikace sama nepozná, může jen převzít hlášení z navigace. Waze nemá veřejné rozhraní pro stahování hlášení a otevřený zdroj pro ČR neexistuje.
 
 ## Kolik radarů mine
 
@@ -35,6 +36,15 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 - Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
+- Zvuk jde vypnout. Pak varuje jen obrazovka, která za jízdy nezhasíná, a oznámení.
+
+## Mapa a internet
+
+Mapa se otáčí po směru jízdy, dvěma prsty se mění měřítko (500 m až 10 km). Dlaždice stahuje z `tile.openstreetmap.org`, takže server vidí, kudy jedete. Stažené zůstávají v telefonu, bez internetu a bez nich se ukáže prostý plánek.
+
+Radary z databáze, dashcam i čtení cedulí fungují bez internetu. Pro mapu a aktualizace stačí hotspot z jiného telefonu: připojte ho jednou, potom se telefon připojuje sám.
+
+Monitor mód zabere celý Wi‑Fi čip, takže s Wi‑Fi hotspotem současně běžet nemůže. Hotspot má přednost: monitor mód se spustí, až když je telefon minutu za jízdy bez Wi‑Fi, a běží do zaparkování. Kdo chce obojí naráz, sdílí internet z hlavního telefonu přes Bluetooth.
 
 ### S rootem (Magisk)
 

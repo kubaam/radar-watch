@@ -49,6 +49,16 @@
             android:exported="false"
             android:foregroundServiceType="location|camera|microphone" />
 
+        <service
+            android:name=".service.AppReportListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".service.BootReceiver"
             android:directBootAware="true"

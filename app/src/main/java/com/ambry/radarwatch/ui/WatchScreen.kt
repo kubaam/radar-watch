@@ -1,10 +1,14 @@
 package com.ambry.radarwatch.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,17 +35,31 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -50,16 +68,22 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Fix
+import com.ambry.radarwatch.core.MapView
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.bearingDegrees
 import com.ambry.radarwatch.core.distanceMeters
+import com.ambry.radarwatch.data.TileStore
 import com.ambry.radarwatch.service.Mode
+import com.ambry.radarwatch.service.WatchService
 import com.ambry.radarwatch.service.WatchState
 import com.ambry.radarwatch.service.label
 import java.text.SimpleDateFormat
@@ -79,6 +103,18 @@ private val SignWhite = Color(0xFFF5F7F8)
 private val Muted = Color(0xFFB3BEC6)
 private val WorkAmber = Color(0xFFF2B632)
 
+/** Turns the bright map dark: inverted, almost grey and dimmed. */
+private val NightMap = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            -0.45f, -0.35f, -0.10f, 0f, 235f,
+            -0.20f, -0.60f, -0.10f, 0f, 240f,
+            -0.20f, -0.35f, -0.35f, 0f, 245f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+
 class Actions(
     val toggleWatching: () -> Unit,
     val report: () -> Unit,
@@ -94,6 +130,8 @@ class Actions(
     val setMonitor: (Boolean) -> Unit,
     val openAppSettings: () -> Unit,
     val switchLocationOn: () -> Unit,
+    val setAppReports: (Boolean) -> Unit,
+    val openWifi: () -> Unit,
 )
 
 @Composable
@@ -107,12 +145,26 @@ fun WatchScreen(
     val state by WatchState.flow.collectAsStateWithLifecycle()
     val events by produceState(emptyList<Pair<Long, String>>(), state.eventVersion) { value = loadEvents() }
 
+    // Without sound the picture is all the driver has, so the screen must not go dark.
+    val view = LocalView.current
+    SideEffect { view.keepScreenOn = state.mode == Mode.DRIVING }
+
     MaterialTheme(colorScheme = darkColorScheme(background = Asphalt, surface = Asphalt, primary = SignBlue)) {
         Column(
             Modifier.fillMaxSize().background(Asphalt).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SignBoard(state)
+            val config = LocalConfiguration.current
+            val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val ahead = state.ahead.map { it.camera.id }.toSet()
+            if (wide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) { SignBoard(state) }
+                    state.fix?.let { Box(Modifier.weight(1f)) { RoadMap(it, state.around, ahead, (config.screenHeightDp - 32).dp) } }
+                }
+            } else {
+                SignBoard(state)
+            }
             state.legalWarning?.let { Note(it, WorkAmber) }
             message?.let { Note(it, WorkAmber) }
             if (state.gpsOff) BigButton("Zapnout polohu", SignBlue, Modifier.fillMaxWidth(), true, actions.switchLocationOn)
@@ -120,7 +172,7 @@ fun WatchScreen(
                 Note("Aby hlídání přežilo restart telefonu, povolte polohu „Vždy“.", WorkAmber)
                 TextButton(onClick = actions.openAppSettings) { Text("Otevřít nastavení aplikace", color = SignWhite) }
             }
-            state.fix?.let { RoadView(it, state.around, state.ahead.map { ahead -> ahead.camera.id }.toSet()) }
+            if (!wide) state.fix?.let { RoadMap(it, state.around, ahead, 420.dp) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 BigButton(
                     if (options.watching) "Vypnout hlídání" else "Zapnout hlídání",
@@ -129,7 +181,16 @@ fun WatchScreen(
                 BigButton("Radar tady", SignRed, Modifier.weight(1f), state.fix != null, actions.report)
             }
             Column {
-                Option("Hlasová upozornění", "Český hlas, funguje i bez internetu", options.voice, true, actions.setVoice)
+                Option(
+                    "Zvuková hlášení",
+                    if (options.voice) "Český hlas a pípnutí, funguje i bez internetu" else "Ticho, varuje jen obrazovka a oznámení",
+                    options.voice, true, actions.setVoice,
+                )
+                Option(
+                    "Hlášení z Waze a dalších navigací",
+                    "Přečte jejich oznámení o hlídkách a radarech. Navigace musí běžet v tomto telefonu.",
+                    options.appReports, true, actions.setAppReports,
+                )
                 Option(
                     "Číst cedule kamerou",
                     if (state.signCameraOn) "Kamera právě sleduje silnici" else "Telefon v držáku, zadní kamera na silnici. Víc hřeje.",
@@ -143,11 +204,25 @@ fun WatchScreen(
                 )
                 if (options.root) Option(
                     "Zachytávat veškerou Wi‑Fi",
-                    "Slyší i zařízení, která síť nevysílají. Za jízdy odpojí telefon od Wi‑Fi.",
+                    "Spustí se, jen když telefon není na Wi‑Fi ani hotspotu. Vedle ní funguje internet přes Bluetooth.",
                     options.monitor && options.radio, options.radio, actions.setMonitor,
                 )
             }
             DashcamSection(options = options, state = state, actions = actions)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Internet", color = SignWhite, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        when {
+                            !options.watching -> "Hotspot stačí připojit jednou, pak se telefon připojuje sám"
+                            state.internet == null -> "Není. Radary z databáze hlídám dál."
+                            else -> "Připojeno: ${state.internet}"
+                        },
+                        color = Muted, fontSize = 14.sp,
+                    )
+                }
+                TextButton(onClick = actions.openWifi) { Text("Připojit hotspot", color = SignWhite) }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Databáze radarů", color = SignWhite, fontSize = 17.sp, fontWeight = FontWeight.Medium)
@@ -268,38 +343,68 @@ private fun SignBoard(state: WatchState) {
     }
 }
 
-/** Heading-up plan of the next two kilometres, to scale, with every known camera around. */
+/** Heading-up map with every known camera around. Two fingers change the scale; without tiles a plain plan stays. */
 @Composable
-private fun RoadView(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>) {
+private fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, height: Dp) {
     val measurer = rememberTextMeasurer()
-    Canvas(
-        Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(14.dp)).background(Verge)
-            .semantics { contentDescription = "Plánek: ${cameras.size} radarů v okolí, ${ahead.size} ve směru jízdy" },
+    val context = LocalContext.current
+    val store = remember { TileStore(context.applicationContext) }
+    var metersAhead by rememberSaveable { mutableFloatStateOf(AlertEngine.AHEAD_METERS.toFloat()) }
+    val scaling = rememberTransformableState { zoom, _, _ ->
+        metersAhead = (metersAhead / zoom).coerceIn(500f, WatchService.MAP_METERS.toFloat())
+    }
+    // The direction is unknown while standing, so keep the last one instead of turning the map north.
+    var heading by remember { mutableDoubleStateOf(0.0) }
+    LaunchedEffect(fix.bearing) { fix.bearing?.let { heading = it } }
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(14.dp)).background(Verge).transformable(scaling)
+            .semantics { contentDescription = "Mapa: ${cameras.size} radarů v okolí, ${ahead.size} ve směru jízdy" },
     ) {
-        val car = Offset(size.width / 2, size.height - 28.dp.toPx())
-        val metersToPx = (car.y - 16.dp.toPx()) / AlertEngine.AHEAD_METERS.toFloat()
-        drawRoad(car)
-        for (meters in listOf(500, 1000, 1500)) {
-            val y = car.y - meters * metersToPx
-            drawLine(Muted.copy(alpha = 0.35f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-            drawText(measurer, "$meters m", Offset(10.dp.toPx(), y + 2.dp.toPx()), TextStyle(Muted, 12.sp))
+        val density = LocalDensity.current
+        val width = constraints.maxWidth.toFloat()
+        val bottomEdge = constraints.maxHeight.toFloat()
+        val car = with(density) { Offset(width / 2, bottomEdge - 28.dp.toPx()) }
+        val metersToPx = with(density) { (car.y - 16.dp.toPx()) / metersAhead }
+        val map = MapView(fix.lat, fix.lon, heading, metersToPx.toDouble(), density.density.toDouble())
+        val placed = map.tiles(car.y.toDouble(), (bottomEdge - car.y).toDouble(), car.x.toDouble())
+        val images = store.get(placed.map { it.tile })
+        Canvas(Modifier.fillMaxSize()) {
+            if (images.isEmpty()) drawRoad(car)
+            rotate(-heading.toFloat(), car) {
+                for (tile in placed) {
+                    val left = (car.x + tile.left).roundToInt()
+                    val top = (car.y + tile.top).roundToInt()
+                    // The next tile starts exactly where this one ends, so rounding leaves no seams.
+                    val right = (car.x + tile.left + map.tilePx).roundToInt()
+                    val bottom = (car.y + tile.top + map.tilePx).roundToInt()
+                    images[tile.tile]?.let {
+                        drawImage(it, dstOffset = IntOffset(left, top), dstSize = IntSize(right - left, bottom - top), colorFilter = NightMap)
+                    }
+                }
+            }
+            val step = listOf(100, 200, 500, 1_000, 2_000, 5_000).first { it * 5 >= metersAhead }
+            for (meters in step until metersAhead.toInt() step step) {
+                val y = car.y - meters * metersToPx
+                drawLine(Muted.copy(alpha = 0.35f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                drawText(measurer, "$meters m", Offset(10.dp.toPx(), y + 2.dp.toPx()), TextStyle(Muted, 12.sp))
+            }
+            // Cameras ahead are drawn last so that they stay on top.
+            for (camera in cameras.sortedBy { it.id in ahead }) {
+                val angle = (bearingDegrees(fix.lat, fix.lon, camera.lat, camera.lon) - heading) * PI / 180
+                val radius = distanceMeters(fix.lat, fix.lon, camera.lat, camera.lon).toFloat() * metersToPx
+                val at = Offset(car.x + radius * sin(angle).toFloat(), car.y - radius * cos(angle).toFloat())
+                if (at.x in 0f..size.width && at.y in 0f..size.height) drawCamera(measurer, camera, at, camera.id in ahead)
+            }
+            val arrow = Path().apply {
+                moveTo(car.x, car.y - 13.dp.toPx())
+                lineTo(car.x + 10.dp.toPx(), car.y + 11.dp.toPx())
+                lineTo(car.x, car.y + 5.dp.toPx())
+                lineTo(car.x - 10.dp.toPx(), car.y + 11.dp.toPx())
+                close()
+            }
+            drawPath(arrow, SignWhite)
         }
-        val heading = fix.bearing ?: 0.0
-        // Cameras ahead are drawn last so that they stay on top.
-        for (camera in cameras.sortedBy { it.id in ahead }) {
-            val angle = (bearingDegrees(fix.lat, fix.lon, camera.lat, camera.lon) - heading) * PI / 180
-            val radius = distanceMeters(fix.lat, fix.lon, camera.lat, camera.lon).toFloat() * metersToPx
-            val at = Offset(car.x + radius * sin(angle).toFloat(), car.y - radius * cos(angle).toFloat())
-            if (at.x in 0f..size.width && at.y in 0f..size.height) drawCamera(measurer, camera, at, camera.id in ahead)
-        }
-        val arrow = Path().apply {
-            moveTo(car.x, car.y - 13.dp.toPx())
-            lineTo(car.x + 10.dp.toPx(), car.y + 11.dp.toPx())
-            lineTo(car.x, car.y + 5.dp.toPx())
-            lineTo(car.x - 10.dp.toPx(), car.y + 11.dp.toPx())
-            close()
-        }
-        drawPath(arrow, SignWhite)
+        Text("© OpenStreetMap", Modifier.align(Alignment.BottomEnd).padding(6.dp), Muted, 11.sp)
     }
 }
 

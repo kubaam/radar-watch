@@ -1,5 +1,6 @@
 package com.ambry.radarwatch.service
 
+import android.content.ComponentName
 import android.content.Context
 import android.util.Log
 import com.ambry.radarwatch.R
@@ -51,6 +52,11 @@ object RootOps {
         rm -rf $STATE_DIR $SCRIPT
         exit 0
         """.trimIndent(),
+    )
+
+    fun allowAppReports(context: Context, allow: Boolean): Boolean = run(
+        "cmd notification ${if (allow) "allow_listener" else "disallow_listener"} " +
+            ComponentName(context, AppReportListener::class.java).flattenToString(),
     )
 
     fun switchLocationOn(): Boolean = run("cmd location set-location-enabled true")

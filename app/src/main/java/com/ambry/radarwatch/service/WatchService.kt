@@ -23,6 +23,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -50,6 +51,7 @@ import com.ambry.radarwatch.core.SectionTracker
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.distanceMeters
+import com.ambry.radarwatch.core.mayCaptureWifi
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.CameraUpdater
 import com.ambry.radarwatch.data.Settings
@@ -97,6 +99,9 @@ class WatchService : LifecycleService() {
 
     /** Seen going faster than anyone walks since the last parking. */
     private var riding = false
+    private var ridingSince = 0L
+    private var capturing = false
+    private val appReports = HashMap<Pair<String, String>, Long>()
     private var lastSignAt = -SIGN_COOLDOWN_MS
     private var shownStatus: Any = ""
     private val radioHits = HashMap<String, Long>()
@@ -236,6 +241,16 @@ class WatchService : LifecycleService() {
         )
     }
 
+    private fun onAppReport(report: Pair<String, String>) {
+        val now = SystemClock.elapsedRealtime()
+        if (mode != Mode.DRIVING || now - (appReports[report] ?: -APP_REPORT_COOLDOWN_MS) < APP_REPORT_COOLDOWN_MS) return
+        appReports[report] = now
+        val (app, text) = report
+        event("$app: $text")
+        if (settings.voice) announcer.say(R.raw.v_reported, beeps = 1)
+        notifyAlert("$app: $text", null)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         // Android demands startForeground() even from a service that stops right away.
@@ -326,6 +341,7 @@ class WatchService : LifecycleService() {
         enterDriving("start")
         worker.postDelayed(tick, TICK_MS)
         worker.postDelayed(bridge, 1_000)
+        lifecycleScope.launch { AppReportListener.reports.collect { worker.post { onAppReport(it) } } }
         lifecycleScope.launch {
             while (true) {
                 update(force = false)
@@ -417,7 +433,11 @@ class WatchService : LifecycleService() {
         senseImpacts(dashcamOn)
         val radioOn = driving && settings.radio && (Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_SCAN))
         // Only on a real ride, because the phone loses its normal Wi-Fi connection meanwhile.
-        val monitorOn = driving && riding && settings.radio && settings.root && settings.monitor
+        val network = getSystemService(ConnectivityManager::class.java).let { it.getNetworkCapabilities(it.activeNetwork) }
+        val onWifi = network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val monitorOn = driving && riding && settings.radio && settings.root && settings.monitor &&
+            mayCaptureWifi(capturing, onWifi, SystemClock.elapsedRealtime() - ridingSince)
+        capturing = monitorOn
         val rootEnabled = settings.root
         ContextCompat.getMainExecutor(this).execute {
             if (mode == Mode.OFF) return@execute
@@ -425,7 +445,7 @@ class WatchService : LifecycleService() {
             if (radioOn) radio.start(asRoot = rootEnabled) else radio.stop()
             if (monitorOn) monitor.start() else monitor.stop()
         }
-        WatchState.flow.update { it.copy(signCameraOn = signsOn) }
+        WatchState.flow.update { it.copy(signCameraOn = signsOn, internet = network?.label()) }
     }
 
     private fun senseImpacts(on: Boolean) {
@@ -466,6 +486,7 @@ class WatchService : LifecycleService() {
         }
         if (!riding && fix.speedMps >= RIDING_MPS) {
             riding = true
+            ridingSince = now
             applyDetectors()
         }
         reloadIfMoved(fix)
@@ -587,7 +608,7 @@ class WatchService : LifecycleService() {
     private fun publish(ahead: List<CameraAhead> = emptyList()) {
         val fix = lastFix
         val around = if (fix == null) emptyList() else loaded.filter {
-            distanceMeters(fix.lat, fix.lon, it.lat, it.lon) <= AlertEngine.AHEAD_METERS
+            distanceMeters(fix.lat, fix.lon, it.lat, it.lon) <= MAP_METERS
         }
         WatchState.flow.update {
             it.copy(
@@ -682,6 +703,8 @@ class WatchService : LifecycleService() {
         private const val HIDE_METERS = 60.0
         private const val REPORT_MAX_AGE_MS = 15_000L
         private const val SIGN_COOLDOWN_MS = 60_000L
+        private const val APP_REPORT_COOLDOWN_MS = 2 * 60_000L
+        const val MAP_METERS = 10_000.0
         private const val INCIDENT_COOLDOWN_MS = 60_000L
         private const val RADIO_COOLDOWN_MS = 10 * 60_000L
 
@@ -698,6 +721,14 @@ class WatchService : LifecycleService() {
             ContextCompat.startForegroundService(context, intent(context, action))
         }
     }
+}
+
+private fun NetworkCapabilities.label(): String? = when {
+    !hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> null
+    hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi‑Fi nebo hotspot"
+    hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "Bluetooth"
+    hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobilní data"
+    else -> "připojeno"
 }
 
 fun CameraKind.label(): String = when (this) {

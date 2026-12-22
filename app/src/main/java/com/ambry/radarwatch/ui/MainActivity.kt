@@ -9,12 +9,16 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
 import android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+import android.provider.Settings.ACTION_WIFI_SETTINGS
+import android.provider.Settings.Panel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.ambry.radarwatch.core.DashcamBufferPolicy
@@ -39,6 +43,7 @@ data class Options(
     val root: Boolean,
     val monitor: Boolean,
     val backgroundLocation: Boolean,
+    val appReports: Boolean,
 )
 
 class MainActivity : ComponentActivity() {
@@ -57,6 +62,7 @@ class MainActivity : ComponentActivity() {
             root = false,
             monitor = false,
             backgroundLocation = false,
+            appReports = false,
         ),
     )
     private var message by mutableStateOf<String?>(null)
@@ -120,6 +126,10 @@ class MainActivity : ComponentActivity() {
                     setRoot = ::setRoot,
                     setMonitor = { settings.monitor = it; refresh(); reapply() },
                     switchLocationOn = ::switchLocationOn,
+                    setAppReports = ::setAppReports,
+                    openWifi = {
+                        startActivity(Intent(if (Build.VERSION.SDK_INT >= 29) Panel.ACTION_WIFI else ACTION_WIFI_SETTINGS))
+                    },
                     openAppSettings = {
                         startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                     },
@@ -147,6 +157,7 @@ class MainActivity : ComponentActivity() {
             root = settings.root,
             monitor = settings.monitor,
             backgroundLocation = Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+            appReports = packageName in NotificationManagerCompat.getEnabledListenerPackages(this),
         )
     }
 
@@ -225,6 +236,14 @@ class MainActivity : ComponentActivity() {
             rootBusy = false
             refresh()
             reapply()
+        }
+    }
+
+    private fun setAppReports(on: Boolean) {
+        lifecycleScope.launch {
+            val done = settings.root && withContext(Dispatchers.IO) { RootOps.allowAppReports(this@MainActivity, on) }
+            if (!done) startActivity(Intent(ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            refresh()
         }
     }
 
