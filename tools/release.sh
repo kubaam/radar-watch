@@ -20,6 +20,6 @@ wsl.exe bash tools/build-wsl.sh testDebugUnitTest lintDebug assembleDebug
 apk="out/radar-watch-$version.apk"
 cp out/app-debug.apk "$apk"
 # shellcheck disable=SC2016 # Expanded inside WSL.
-signer="$(wsl.exe bash -c '"$(ls ~/android-sdk/build-tools/*/apksigner | tail -1)" verify --print-certs "$0"' "$apk")"
+signer="$(wsl.exe -e bash -c '"$(ls ~/android-sdk/build-tools/*/apksigner | tail -1)" verify --print-certs "$0"' "$apk")"
 [[ "$signer" == *"$SIGNER"* ]] || { echo "The APK is signed with a different key"; exit 1; }
 gh release create "v$version" "$apk" --target "$(git rev-parse HEAD)" --title "Radar Watch $version" --notes "$notes"
