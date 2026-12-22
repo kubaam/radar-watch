@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,13 +15,16 @@ import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
 import android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
 import android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
 import android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+import android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES
 import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
 import android.provider.Settings.ACTION_WIFI_SETTINGS
 import android.provider.Settings.Panel
 import android.provider.Settings.canDrawOverlays
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,10 +34,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.ambry.radarwatch.core.DashcamBufferPolicy
+import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.Turn
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
+import com.ambry.radarwatch.service.AppUpdater
 import com.ambry.radarwatch.service.LinkService
 import com.ambry.radarwatch.service.LinkState
 import com.ambry.radarwatch.service.RootOps
@@ -57,6 +65,10 @@ fun readOptions(context: Context, settings: Settings) = Options(
     monitor = settings.monitor,
     backgroundLocation = Build.VERSION.SDK_INT < 29 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED,
+    volume = settings.volume,
+    quietAtLimit = settings.quietAtLimit,
+    warnSignals = settings.warnSignals,
+    warnZones = settings.warnZones,
     appReports = context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context),
 )
 
@@ -65,6 +77,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var settings: Settings
     private var options by mutableStateOf(Options())
+    private var display by mutableStateOf(Display())
     private var message by mutableStateOf<String?>(null)
     private var rootBusy by mutableStateOf(false)
     private var linked by mutableStateOf(false)
@@ -109,18 +122,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         settings = Settings(this)
         val db = CameraDb.get(this)
         refresh()
+        val version = AppUpdater.installedVersion(this)
         setContent {
+            val update by AppUpdater.flow.collectAsStateWithLifecycle()
             val link by LinkState.flow.collectAsStateWithLifecycle()
             WatchScreen(
                 options = if (controller) link.options else options,
+                display = display,
                 message = message ?: link.message.takeIf { controller },
                 rootBusy = rootBusy,
-                link = LinkView(linked, controller, link.connected),
+                link = LinkView(linked, controller, link.connected, link.version),
+                version = version,
+                update = update,
                 loadEvents = { if (controller) LinkState.flow.value.events else withContext(Dispatchers.IO) { db.recentEvents(30) } },
                 actions = if (controller) remoteActions else localActions,
+                phone = phoneActions,
             )
             pairedPhones?.let { phones ->
                 PhonePicker(phones, onPick = ::linkWith, openBluetooth = { startActivity(Intent(ACTION_BLUETOOTH_SETTINGS)) }) { pairedPhones = null }
@@ -128,11 +148,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val phoneActions = PhoneActions(
+        setDisplay = {
+            settings.display = it
+            refresh()
+        },
+        checkUpdate = { AppUpdater.run(this, force = true) },
+        installUpdate = ::installUpdate,
+    )
+
+    private fun installUpdate() {
+        message = null
+        if (!settings.root && !packageManager.canRequestPackageInstalls()) {
+            message = "Povolte aplikaci instalovat aktualizace, vraťte se a klepněte na instalaci znovu."
+            startActivity(Intent(ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
+            return
+        }
+        AppUpdater.installNow(this)
+    }
+
     private val localActions = Actions(
         toggleWatching = ::toggleWatching,
         report = { WatchService.start(this, WatchService.ACTION_REPORT) },
         update = { WatchService.start(this, WatchService.ACTION_UPDATE) },
         setSound = { change { sound = it } },
+        setVolume = { change { volume = it } },
+        setQuietAtLimit = { change { quietAtLimit = it } },
+        setWarnSignals = { change { warnSignals = it } },
+        setWarnZones = { change { warnZones = it } },
         setWarnMeters = { change { warnMeters = it } },
         setSpeedingMargin = { change { speedingMargin = it } },
         setScreen = ::setScreen,
@@ -162,6 +205,10 @@ class MainActivity : ComponentActivity() {
         report = { LinkService.send("do", WatchService.ACTION_REPORT) },
         update = { LinkService.send("do", WatchService.ACTION_UPDATE) },
         setSound = { LinkService.send("sound", it.name) },
+        setVolume = { LinkService.send("volume", it) },
+        setQuietAtLimit = { LinkService.send("quiet", it) },
+        setWarnSignals = { LinkService.send("signals", it) },
+        setWarnZones = { LinkService.send("zones", it) },
         setWarnMeters = { LinkService.send("warn", it) },
         setSpeedingMargin = { LinkService.send("speeding", it) },
         setScreen = { LinkService.send("screen", it.name) },
@@ -243,6 +290,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         visible = true
         refresh()
+        AppUpdater.run(this)
         if (linked) LinkService.start(this)
         if (controller) return
         // Also brings back a service that was killed, and lets it use the camera again.
@@ -256,6 +304,12 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         options = readOptions(this, settings)
+        display = settings.display
+        requestedOrientation = when (display.turn) {
+            Turn.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+            Turn.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            Turn.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         linked = settings.linkAddress.isNotEmpty()
         controller = settings.controller
         // Without this the lock screen would cover the map that the service brings up.

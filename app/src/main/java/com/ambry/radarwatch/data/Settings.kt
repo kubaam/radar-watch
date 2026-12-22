@@ -4,9 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
+import com.ambry.radarwatch.core.Display
+import com.ambry.radarwatch.core.MapColors
+import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedingAlarm
+import com.ambry.radarwatch.core.Turn
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -40,6 +44,32 @@ class Settings(context: Context) {
     /** One of [SpeedingAlarm.MARGINS]. */
     var speedingMargin by number(0)
 
+    /** One of [Options.VOLUMES]. */
+    var volume by number(100)
+    var quietAtLimit by flag(false)
+    var warnSignals by flag(true)
+    var warnZones by flag(true)
+
+    private var turnName by text("")
+    private var colorsName by text("")
+    private var headingUp by flag(true)
+    private var autoZoom by flag(true)
+    private var tiles by flag(false)
+
+    var display: Display
+        get() = Display(
+            Turn.entries.find { it.name == turnName } ?: Turn.AUTO,
+            MapColors.entries.find { it.name == colorsName } ?: MapColors.DARK,
+            headingUp, autoZoom, tiles,
+        )
+        set(value) {
+            turnName = value.turn.name
+            colorsName = value.colors.name
+            headingUp = value.headingUp
+            autoZoom = value.autoZoom
+            tiles = value.tiles
+        }
+
     /** Bluetooth address of the linked phone, empty without one. */
     var linkAddress by text("")
 
@@ -57,6 +87,11 @@ class Settings(context: Context) {
     var dashcam by flag(false)
     var dashcamAudio by flag(false)
     var dashcamMinutes by number(DashcamBufferPolicy.DEFAULT_BUFFER_MINUTES)
+
+    /** When GitHub last answered about the latest version of the app. */
+    var updateCheckedAt: Long
+        get() = prefs.getLong("updateCheckedAt", 0)
+        set(value) = prefs.edit().putLong("updateCheckedAt", value).apply()
 
     private fun flag(default: Boolean) = object : ReadWriteProperty<Settings, Boolean> {
         override fun getValue(thisRef: Settings, property: KProperty<*>) = prefs.getBoolean(property.name, default)

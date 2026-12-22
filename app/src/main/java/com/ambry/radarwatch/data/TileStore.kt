@@ -32,8 +32,10 @@ class TileStore(context: Context) {
     /** When a tile may be tried again; the far future while it is loading. */
     private val nextTry = HashMap<Tile, Long>()
 
-    /** Returns what is ready and loads the rest in the background. Call on the main thread. */
-    fun get(tiles: List<Tile>): Map<Tile, ImageBitmap> {
+    operator fun get(tile: Tile): ImageBitmap? = images[tile]
+
+    /** Loads what is missing in the background. Call on the main thread. */
+    fun request(tiles: List<Tile>) {
         val now = SystemClock.elapsedRealtime()
         for (tile in tiles) {
             if (tile in images || now < (nextTry[tile] ?: 0)) continue
@@ -48,7 +50,6 @@ class TileStore(context: Context) {
                 }
             }
         }
-        return tiles.mapNotNull { tile -> images[tile]?.let { tile to it } }.toMap()
     }
 
     private fun load(tile: Tile): ImageBitmap? {

@@ -106,7 +106,7 @@ class MissRateTest {
 
     @Test
     fun `the shown speed limit belongs to the road`() {
-        val file = ByteBuffer.wrap(File("src/main/assets/limits_cz.bin").readBytes())
+        val file = RoadFile(ByteBuffer.wrap(File("src/main/assets/limits_cz.bin").readBytes()))
         val random = Random(6)
         var right = 0
         var wrong = 0

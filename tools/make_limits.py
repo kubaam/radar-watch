@@ -1,4 +1,4 @@
-"""Pack speed limits of Czech roads into the file that RoadLimits.kt reads.
+"""Pack Czech roads with their speed limits into the file that RoadFile.kt reads.
 
     osmium tags-filter czech-republic-latest.osm.pbf w/highway=motorway,motorway_link,trunk,... -o roads.pbf
     python make_limits.py roads.pbf app/src/main/assets/limits_cz.bin
@@ -7,7 +7,7 @@ Roads without a known limit are included too, so that the app does not borrow th
 
 Big-endian. Header of seven int32: magic, rows, columns, south, west, cell height, cell width (1e-5 degree),
 then rows * columns + 1 int32 offsets of cells. A cell is a list of lines:
-    uint8 limit along the line, uint8 limit against it, uint8 point count, points as int16 lat, lon
+    uint8 limit along the line, uint8 limit against it, uint8 kind of the road, uint8 point count, points as int16 lat, lon
     relative to the south-west corner of the cell (1e-5 degree).
 Limits are in km/h, 0 is unknown and 255 means that this direction is not allowed.
 Needs: python3-pyosmium
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import osmium
 
-MAGIC = 0x52574C31
+MAGIC = 0x52574C32
 CELL_LAT, CELL_LON = 2_000, 3_000
 MARGIN = 40  # At least 28 m, more than the matching distance in RoadLimits.kt.
 TOLERANCE_METERS = 3.0
@@ -31,6 +31,8 @@ FORBIDDEN = 255
 KINDS = {k + s for k in ("motorway", "trunk", "primary", "secondary", "tertiary") for s in ("", "_link")} | {
     "unclassified", "residential", "living_street",
 }
+# Slip roads are drawn like tertiary ones.
+DRAWN = {"motorway": 0, "trunk": 1, "primary": 2, "secondary": 3, "unclassified": 5, "residential": 5, "living_street": 5}
 ZONES = {"CZ:urban": 50, "CZ:rural": 90, "CZ:motorway": 130, "CZ:living_street": 20}
 
 Point = tuple[int, int]
@@ -104,7 +106,7 @@ class Roads(osmium.SimpleHandler):
                         parts.append([i, i + 1])
         for (row, column), parts in runs.items():
             for part in parts:
-                line = struct.pack(">BBB", along, against, len(part))
+                line = struct.pack(">BBBB", along, against, DRAWN.get(way.tags["highway"], 4), len(part))
                 for i in part:
                     line += struct.pack(">hh", points[i][0] - row * CELL_LAT, points[i][1] - column * CELL_LON)
                 self.cells[row, column].append(line)

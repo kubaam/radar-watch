@@ -18,7 +18,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /** Plays the bundled Czech voice prompts back to back, lowering other audio meanwhile. */
-class Announcer(private val context: Context, private val mode: () -> SoundMode) {
+class Announcer(private val context: Context, private val volume: () -> Int, private val mode: () -> SoundMode) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val thread = HandlerThread("announcer").apply { start() }
     private val handler = Handler(thread.looper)
@@ -90,6 +90,7 @@ class Announcer(private val context: Context, private val mode: () -> SoundMode)
         }
         try {
             track.write(pcm, 0, pcm.size)
+            track.setVolume(volume() / 100f)
             track.play()
             Thread.sleep(pcm.size * 1000L / 2 / SAMPLE_RATE + 150)
         } finally {

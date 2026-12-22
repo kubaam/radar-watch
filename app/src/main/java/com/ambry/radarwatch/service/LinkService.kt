@@ -49,6 +49,8 @@ data class LinkState(
     val options: Options = Options(),
     val events: List<Pair<Long, String>> = emptyList(),
     val message: String? = null,
+    /** Version of the app in the dash phone, null when it is too old to say. */
+    val version: String? = null,
 ) {
     companion object {
         val flow = MutableStateFlow(LinkState())
@@ -67,6 +69,14 @@ class LinkService : Service() {
     private var announcedNear: Boolean? = null
     private val announceGone = Runnable { announceNear(false) }
 
+    /** The dash phone checks for updates in its watching service, which does not run here. */
+    private val checkUpdate = object : Runnable {
+        override fun run() {
+            if (settings.controller) AppUpdater.run(this@LinkService)
+            mainHandler.postDelayed(this, UPDATE_CHECK_MS)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -77,6 +87,7 @@ class LinkService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_NEAR, "Dash telefon v dosahu", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) },
         )
+        mainHandler.postDelayed(checkUpdate, 60_000L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -164,6 +175,7 @@ class LinkService : Service() {
         @Volatile private var socket: BluetoothSocket? = null
         @Volatile private var server: BluetoothServerSocket? = null
         private val adapter: BluetoothAdapter? = getSystemService(BluetoothManager::class.java).adapter
+        private val installedVersion = AppUpdater.installedVersion(this@LinkService)
         private var lastSent = ""
         private var events = emptyList<Pair<Long, String>>()
         private var eventsOf = -1
@@ -270,7 +282,7 @@ class LinkService : Service() {
                     events = CameraDb.get(this@LinkService).recentEvents(EVENTS)
                     eventsOf = state.eventVersion
                 }
-                val line = Snapshot(state, readOptions(this@LinkService, settings), events, reply).encode()
+                val line = Snapshot(state, readOptions(this@LinkService, settings), events, reply, installedVersion).encode()
                 if (line != lastSent) {
                     lastSent = line
                     return line
@@ -281,7 +293,7 @@ class LinkService : Service() {
     }
 
     private fun show(snapshot: Snapshot) {
-        LinkState.flow.update { it.copy(options = snapshot.options, events = snapshot.events, message = snapshot.message) }
+        LinkState.flow.update { it.copy(options = snapshot.options, version = snapshot.version, events = snapshot.events, message = snapshot.message) }
         WatchState.flow.value = snapshot.state
     }
 
@@ -298,6 +310,10 @@ class LinkService : Service() {
             "warn" -> settings.warnMeters = command.getInt(VALUE).takeIf { it in AlertEngine.WARN_METERS } ?: 0
             "speeding" -> settings.speedingMargin = command.getInt(VALUE).takeIf { it in SpeedingAlarm.MARGINS } ?: 0
             "minutes" -> settings.dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(command.getInt(VALUE))
+            "volume" -> settings.volume = command.getInt(VALUE).takeIf { it in Options.VOLUMES } ?: 100
+            "quiet" -> settings.quietAtLimit = on
+            "signals" -> settings.warnSignals = on
+            "zones" -> settings.warnZones = on
             "radio" -> settings.radio = on
             "monitor" -> settings.monitor = on
             "signs" -> if (!on || allowed(Manifest.permission.CAMERA)) settings.signs = on
@@ -330,6 +346,7 @@ class LinkService : Service() {
         private const val ID_LINK = 3
         private const val ID_NEAR = 4
         private const val EVENTS = 15
+        private const val UPDATE_CHECK_MS = 30 * 60_000L
         private const val GONE_AFTER_MS = 45_000L
         private const val NAME = "name"
         private const val VALUE = "value"

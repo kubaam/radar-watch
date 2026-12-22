@@ -1,28 +1,15 @@
 package com.ambry.radarwatch.core
 
-import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** Tells the speed limit of the road under the car from the file packed by tools/make_limits.py. */
-class RoadLimits(file: ByteBuffer) {
-    private val data = file.asReadOnlyBuffer()
-    private val rows = data.getInt(4)
-    private val columns = data.getInt(8)
-    private val south = data.getInt(12)
-    private val west = data.getInt(16)
-    private val cellLat = data.getInt(20)
-    private val cellLon = data.getInt(24)
-
+/** Tells the speed limit of the road under the car. */
+class RoadLimits(private val roads: RoadFile) {
     private var shown = UNKNOWN
     private var next = UNKNOWN
     private var seenNext = 0
-
-    init {
-        require(data.getInt(0) == MAGIC) { "Not a file with speed limits" }
-    }
 
     /** The limit in km/h, or null when the map does not know it. Changes only after two fixes in a row agree. */
     fun onFix(fix: Fix): Int? {
@@ -37,25 +24,18 @@ class RoadLimits(file: ByteBuffer) {
     }
 
     private fun find(fix: Fix, heading: Double): Int {
-        val lat = (fix.lat * UNITS).roundToInt()
-        val lon = (fix.lon * UNITS).roundToInt()
-        val row = Math.floorDiv(lat - south, cellLat)
-        val column = Math.floorDiv(lon - west, cellLon)
-        if (row !in 0 until rows || column !in 0 until columns) return UNKNOWN
+        val lat = (fix.lat * RoadFile.UNITS).roundToInt()
+        val lon = (fix.lon * RoadFile.UNITS).roundToInt()
+        val row = Math.floorDiv(lat - roads.south, roads.cellLat)
+        val column = Math.floorDiv(lon - roads.west, roads.cellLon)
+        val data = roads.data
         val east = METERS * cos(fix.lat * PI / 180)
-        val y = lat - south - row * cellLat
-        val x = lon - west - column * cellLon
+        val y = lat - roads.south - row * roads.cellLat
+        val x = lon - roads.west - column * roads.cellLon
 
         // The best matching road for each limit.
         val scores = HashMap<Int, Double>()
-        val index = HEADER_BYTES + (row * columns + column) * 4
-        var at = data.getInt(index)
-        val end = data.getInt(index + 4)
-        while (at < end) {
-            val along = data.get(at).toInt() and 0xFF
-            val against = data.get(at + 1).toInt() and 0xFF
-            val points = data.get(at + 2).toInt() and 0xFF
-            at += 3
+        roads.lines(row, column) { along, against, _, at, points ->
             for (i in 0 until points - 1) {
                 val p = at + i * 4
                 // Metres from the car.
@@ -75,7 +55,6 @@ class RoadLimits(file: ByteBuffer) {
                 val score = distance + turn * METERS_PER_TURNED_DEGREE
                 if (score < (scores[limit] ?: Double.MAX_VALUE)) scores[limit] = score
             }
-            at += points * 4
         }
         val best = scores.minByOrNull { it.value } ?: return UNKNOWN
         val rivals = scores.filterValues { it - best.value < RIVAL_METERS }.keys
@@ -88,12 +67,9 @@ class RoadLimits(file: ByteBuffer) {
     }
 
     private companion object {
-        const val MAGIC = 0x52574C31
-        const val HEADER_BYTES = 28
         const val UNKNOWN = 0
         const val FORBIDDEN = 255
-        const val UNITS = 1e5
-        const val METERS = METERS_PER_DEGREE / UNITS
+        const val METERS = RoadFile.METERS
         const val AGREEING_FIXES = 2
         const val ROAD_METERS = 25.0
         const val ROAD_DEGREES = 35.0

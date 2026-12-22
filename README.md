@@ -52,15 +52,18 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 - Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
-- Zvuk má tři režimy: hlas, jen pípání, ticho. V tichu varuje obrazovka a oznámení.
+- Zvuk má tři režimy: hlas, jen pípání, ticho. V tichu varuje obrazovka a oznámení. Hlasitost jde snížit.
+- Radar se známým limitem může mlčet, dokud limit dodržujete. Kamery na semaforech a měřené úseky jdou vypnout.
 - První varování přijde podle rychlosti, nebo vždy 300, 500, 700 či 1000 m předem.
 - Obrazovka se umí sama rozsvítit a ukázat mapu, buď při varování, nebo na celou jízdu. Bez rootu k tomu potřebuje povolení zobrazovat se přes ostatní aplikace.
 
 ## Mapa a internet
 
-Mapa se otáčí po směru jízdy, dvěma prsty se mění měřítko (500 m až 10 km). Dlaždice stahuje z `tile.openstreetmap.org`, takže server vidí, kudy jedete. Stažené zůstávají v telefonu, bez internetu a bez nich se ukáže prostý plánek.
+Silnice a obce Česka jsou přímo v telefonu, mapa proto funguje bez internetu a nikdo nevidí, kudy jedete. Mezi měřeními GPS se posouvá plynule (30 snímků za sekundu, při stání se nepřekresluje). Měřítko se mění podle rychlosti a dvěma prsty.
 
-Radary z databáze, dashcam i čtení cedulí fungují bez internetu. Pro mapu a aktualizace stačí hotspot z jiného telefonu: připojte ho jednou, potom se telefon připojuje sám.
+V nastavení jde zvolit zobrazení na výšku nebo na šířku, světlá mapa, sever nahoře a podrobný podklad s lesy a vodou. Podklad se stahuje z `tile.openstreetmap.org`, takže ten server vidí, kudy jedete. V cizině se použije vždy, protože tam aplikace vlastní silnice nemá.
+
+Radary z databáze, dashcam i čtení cedulí fungují bez internetu. Pro podklad mapy a aktualizace stačí hotspot z jiného telefonu: připojte ho jednou, potom se telefon připojuje sám.
 
 Monitor mód zabere celý Wi‑Fi čip, takže s Wi‑Fi hotspotem současně běžet nemůže. Hotspot má přednost: monitor mód se spustí, až když je telefon minutu za jízdy bez Wi‑Fi, a běží do zaparkování. Kdo chce obojí naráz, sdílí internet z hlavního telefonu přes Bluetooth.
 
@@ -91,6 +94,18 @@ Hotspot aplikace sama zapnout nesmí, Android to dovoluje jen systému. Na telef
 
 Oprávnění a root jdou nastavit jen přímo v dash telefonu.
 
+## Aktualizace aplikace
+
+Aplikace se dvakrát denně zeptá GitHubu na nové vydání, stáhne ho (asi 40 MB, mimo roaming) a ověří kontrolní součet. Instaluje až po zaparkování, nikdy za jízdy. Android přijme jen soubor se stejným podpisem, nastavení, vlastní radary i propojení telefonů proto zůstanou.
+
+| Telefon | Instalace |
+|---|---|
+| S rootem | Sama |
+| Bez rootu, Android 12 a novější | Sama, když aplikaci povolíte instalovat aktualizace. S dashcamem nebo čtením cedulí čeká na klepnutí, protože po instalaci na pozadí by Android nevrátil kameru |
+| Starší Android bez rootu | Klepnutím |
+
+Dash telefon a ovládací telefon se aktualizují každý zvlášť a s různými verzemi si rozumí. Automatika začíná verzí 1.3.0, tu je potřeba do obou telefonů nainstalovat ručně.
+
 ## Dashcam
 
 Volitelná, výchozí stav vypnuto. Po zapnutí se o nic nestaráte:
@@ -115,7 +130,7 @@ Bez rootu Android po restartu telefonu nepustí ke kameře aplikaci, kterou nikd
 | [MapAtlas Camera Index](https://mapatlas.eu/camera-index) | CC BY 4.0 | Týdně, při cestě do ciziny i soubor dané země. Snímek je z května 2024 |
 | [Město Most](https://opendata.mesto-most.cz/) | CC0 | Týdně |
 
-Limity silnic vyrábí `tools/make_limits.py` ze stejného výtahu z Geofabriku, platí pro ně ODbL.
+Silnice s limity vyrábí `tools/make_limits.py` a obce `tools/make_places.py` ze stejného výtahu z Geofabriku, platí pro ně ODbL.
 
 Trasy pro test (`routes.txt.gz`) jsou odvozené z OpenStreetMap a platí pro ně ODbL.
 
@@ -140,5 +155,7 @@ Testy na telefonu: `./gradlew connectedDebugAndroidTest`. Simulovaná jízda kol
 ```bash
 python tools/simulate_drive.py 3367241 95
 ```
+
+Nové vydání: zvyšte `versionCode` a `versionName`, commitněte, pushněte a v Git Bashi spusťte `bash tools/release.sh "Co je nového"`. Skript odmítne APK podepsané jiným klíčem.
 
 Hlasové nahrávky vyrábí `tools/make_voice.py` hlasem [Piper cs_CZ jirka](https://huggingface.co/rhasspy/piper-voices/tree/main/cs/cs_CZ/jirka/medium) (dataset CC0).

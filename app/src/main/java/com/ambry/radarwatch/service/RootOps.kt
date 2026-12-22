@@ -60,6 +60,10 @@ object RootOps {
             ComponentName(context, AppReportListener::class.java).flattenToString(),
     )
 
+    /** Replaces this very app, so the process usually ends before the answer comes. */
+    fun install(apk: File, timeoutSeconds: Long): Boolean =
+        run("cat '${apk.path}' | pm install -r -S ${apk.length()}", timeoutSeconds)
+
     fun switchWifiOn(): Boolean = run("cmd wifi set-wifi-enabled enabled")
 
     /** Unlike a start from our own background process, this one lets the service use the camera. */
@@ -102,7 +106,7 @@ object RootOps {
         null
     }
 
-    private fun run(script: String): Boolean {
+    private fun run(script: String, timeoutSeconds: Long = 30): Boolean {
         val process = try {
             ProcessBuilder("su").redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
         } catch (e: IOException) {
@@ -111,7 +115,7 @@ object RootOps {
         }
         try {
             process.outputStream.bufferedWriter().use { it.write(script + "\n") }
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 Log.w(TAG, "Root shell timed out")
                 return false
             }

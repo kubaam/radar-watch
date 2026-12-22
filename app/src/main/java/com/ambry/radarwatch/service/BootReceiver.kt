@@ -12,6 +12,7 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action !in HANDLED) return
         val updated = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
         val settings = Settings(context)
+        if (updated) AppUpdater.onUpdated(context)
         if (settings.linkAddress.isNotEmpty()) LinkService.start(context)
         // With root the watchdog starts the service instead: only that way may it use the camera.
         if (settings.watching && !(settings.root && (settings.signs || settings.dashcam))) WatchService.start(context)

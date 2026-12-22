@@ -59,8 +59,8 @@ import com.ambry.radarwatch.core.mayCaptureWifi
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.CameraUpdater
 import com.ambry.radarwatch.data.Settings
+import com.ambry.radarwatch.data.roadsOf
 import com.ambry.radarwatch.ui.MainActivity
-import java.nio.channels.FileChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -197,16 +197,13 @@ class WatchService : LifecycleService() {
         settings = Settings(this)
         db = CameraDb.get(this)
         updater = CameraUpdater(this)
-        announcer = Announcer(this) { settings.sound }
+        announcer = Announcer(this, volume = { settings.volume }) { settings.sound }
         radio = RadioScanner(this) { maker, mac -> worker.post { onRadioHit(maker, mac) } }
         monitor = WifiMonitor(
             onHit = { maker, mac -> worker.post { onRadioHit(maker, mac) } },
             onUnsupported = { worker.post { settings.monitor = false; event("Čip Wi‑Fi neumí zachytávat veškerý provoz") } },
         )
-        limits = assets.openFd("limits_cz.bin").use { file ->
-            // Mapped straight from the APK, so only the pages around the car take up memory.
-            file.createInputStream().use { RoadLimits(it.channel.map(FileChannel.MapMode.READ_ONLY, file.startOffset, file.length)) }
-        }
+        limits = RoadLimits(roadsOf(this))
         dashcamStorage = DashcamStorage(this)
         roadCamera = RoadCamera(
             context = this,
@@ -285,7 +282,10 @@ class WatchService : LifecycleService() {
     private fun perform(action: String?) {
         when (action) {
             ACTION_REPORT -> worker.post(::report)
-            ACTION_UPDATE -> lifecycleScope.launch { update(force = true) }
+            ACTION_UPDATE -> {
+                lifecycleScope.launch { update(force = true) }
+                AppUpdater.run(this, force = true)
+            }
             ACTION_SAVE_DASHCAM -> ContextCompat.getMainExecutor(this).execute { roadCamera.saveClip() }
         }
         worker.post { if (mode == Mode.OFF) begin() else applyDetectors() }
@@ -369,6 +369,7 @@ class WatchService : LifecycleService() {
         lifecycleScope.launch {
             while (true) {
                 update(force = false)
+                AppUpdater.run(this@WatchService)
                 delay(UPDATE_CHECK_MS)
             }
         }
@@ -400,6 +401,8 @@ class WatchService : LifecycleService() {
         Log.i(TAG, "Parked mode")
         applyDetectors()
         publish()
+        // The phone falls asleep soon and may have no internet until the next ride.
+        AppUpdater.run(this)
     }
 
     private fun gpsEnabled(): Boolean = locations.isProviderEnabled(LocationManager.GPS_PROVIDER)
@@ -540,7 +543,7 @@ class WatchService : LifecycleService() {
     }
 
     private fun watchCameras(fix: Fix) {
-        val ahead = engine.ahead(fix, loaded)
+        val ahead = engine.ahead(fix, loaded.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) })
         engine.onFix(fix, ahead, covered = section::covers)?.let(::alert)
         publish(ahead)
     }
@@ -558,7 +561,8 @@ class WatchService : LifecycleService() {
         val text = "${camera.kind.label()} za $meters m" + camera.limitKph?.let { ", limit $it" }.orEmpty()
         event(text)
         if (settings.screen != ScreenMode.MANUAL) lightUp()
-        announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding)
+        val quiet = settings.quietAtLimit && camera.limitKph != null && !alert.speeding
+        if (!quiet) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding)
         val hide = PendingIntent.getService(
             this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
