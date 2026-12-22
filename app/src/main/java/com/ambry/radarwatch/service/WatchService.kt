@@ -662,6 +662,7 @@ class WatchService : LifecycleService() {
                 mode = mode, fix = fix, ahead = ahead, around = around,
                 gpsOff = !gpsEnabled(),
                 sectionAverageKph = section.averageKph, sectionLimitKph = section.limitKph,
+                sectionAdviceKph = section.adviceKph,
                 roadLimitKph = roadLimit,
             )
         }

@@ -31,6 +31,7 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("ahead", JSONArray(state.ahead.map { it.camera.encode().put("m", it.distance) }))
     put("average", state.sectionAverageKph)
     put("sectionLimit", state.sectionLimitKph)
+    put("sectionAdvice", state.sectionAdviceKph)
     put("roadLimit", state.roadLimitKph)
     put("gpsOff", state.gpsOff)
     put("signCamera", state.signCameraOn)
@@ -87,6 +88,7 @@ fun decodeSnapshot(line: String): Snapshot {
         around = json.optJSONArray("around")?.objects().orEmpty().map { it.camera() },
         sectionAverageKph = if (json.has("average")) json.getDouble("average") else null,
         sectionLimitKph = json.optionalInt("sectionLimit"),
+        sectionAdviceKph = json.optionalInt("sectionAdvice"),
         roadLimitKph = json.optionalInt("roadLimit"),
         gpsOff = json.getBoolean("gpsOff"),
         signCameraOn = json.getBoolean("signCamera"),

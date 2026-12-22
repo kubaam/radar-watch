@@ -357,7 +357,8 @@ private fun SignBoard(state: WatchState) {
                 state.gpsOff -> "Bez polohy" to "Poloha je v telefonu vypnutá, radary nehlídám"
                 state.mode == Mode.PARKED -> "Stojíte" to "Probudím se, až se rozjedete"
                 state.fix == null -> "Hledám GPS" to "Pod širým nebem to trvá do minuty"
-                state.sectionAverageKph != null -> "Ø $measured km/h" to "Úsekové měření, teď jedete $speed"
+                state.sectionAverageKph != null -> "Ø $measured km/h" to
+                    (state.sectionAdviceKph?.let { "Do konce úseku jeďte nejvýš $it, teď jedete $speed" } ?: "Úsekové měření, teď jedete $speed")
                 next != null -> "${(next.distance / 10).roundToInt() * 10} m" to "${next.camera.kind.label()}, jedete $speed km/h"
                 else -> "$speed km/h" to "Do 2 km žádný známý radar"
             }

@@ -127,6 +127,36 @@ class DriveTest {
         assertEquals(60.0, end.averageKph, 1.0)
     }
 
+    /** Drives a 3 km section with a limit of 80, the first [fastMeters] at [fastKph] and the rest as advised. */
+    private fun followAdvice(fastKph: Double, fastMeters: Double, endMeters: Double? = 3500.0): Pair<List<Int?>, SectionEvent.Ended?> {
+        val tracker = SectionTracker()
+        val section = listOf(camera(500.0, kind = CameraKind.SECTION, limit = 80, endMeters = endMeters))
+        val advice = mutableListOf<Int?>()
+        var at = 0.0
+        for (second in 0 until 600) {
+            val kph = if (at < 500 + fastMeters) fastKph else (tracker.adviceKph ?: 79).toDouble()
+            at += kph / 3.6
+            val event = tracker.onFix(Fix(north(at), lon0, kph / 3.6, 0.0, second * 1000L), section)
+            if (event is SectionEvent.Ended) return advice to event
+            advice += tracker.adviceKph
+        }
+        return advice to null
+    }
+
+    @Test
+    fun `following the advice brings the average down to the limit`() {
+        val (advice, end) = followAdvice(fastKph = 100.0, fastMeters = 1000.0)
+        assertTrue("$advice", advice.filterNotNull().all { it in 48..79 })
+        assertTrue("${end?.averageKph}", end!!.averageKph in 77.0..80.5)
+    }
+
+    @Test
+    fun `gives no advice below the limit, without a known end or when it is too late`() {
+        assertTrue(followAdvice(fastKph = 78.0, fastMeters = 3000.0).first.all { it == null })
+        assertTrue(followAdvice(fastKph = 100.0, fastMeters = 1000.0, endMeters = null).first.all { it == null })
+        assertNull(followAdvice(fastKph = 130.0, fastMeters = 2900.0).first.last())
+    }
+
     @Test
     fun `closes the shortest real section`() {
         val events = sections(drive(0.0, 3000.0, 50.0), listOf(camera(500.0, kind = CameraKind.SECTION, endMeters = 603.0)))

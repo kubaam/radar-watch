@@ -43,7 +43,7 @@ Limity jsou v telefonu (`limits_cz.bin`, 11 MB), poloha se kvůli nim nikam nepo
 
 ## Úsekové měření
 
-Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí limit. Úseky z OpenStreetMap mají přesný začátek i konec. MapAtlas zná jen jednotlivé brány, tam úsek ukončí další projetá brána.
+Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí limit. Pak také ukáže, jakou rychlostí nejvýš jet, aby byl průměr na konci v limitu. Radu nedá, když nezná konec úseku nebo když by bylo nutné jet pod 60 % limitu. Úseky z OpenStreetMap mají přesný začátek i konec. MapAtlas zná jen jednotlivé brány, tam úsek ukončí další projetá brána.
 
 ## Běh na pozadí
 

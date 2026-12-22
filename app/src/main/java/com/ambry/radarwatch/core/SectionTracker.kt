@@ -39,6 +39,13 @@ class SectionTracker {
     var averageKph: Double? = null
         private set
 
+    /**
+     * Highest speed that still brings the average down to the limit by the end of the section. Null when the
+     * average is fine, when the end is not known and when only crawling would help.
+     */
+    var adviceKph: Int? = null
+        private set
+
     fun onFix(fix: Fix, cameras: Collection<SpeedCamera>): SectionEvent? {
         previous?.let {
             if (fix.timeMs - it.timeMs > MAX_GAP_MS) close()
@@ -64,6 +71,7 @@ class SectionTracker {
         val seconds = (fix.timeMs - startTime) / 1000.0
         val average = if (seconds >= 5) travelled / seconds * 3.6 else fix.speedKph
         averageKph = average
+        adviceKph = advice(section, fix, seconds)
         // Driving much further than the section is long means the driver turned off it.
         val maxLength = section.end?.let { distanceMeters(section.lat, section.lon, it.lat, it.lon) * 1.5 + 500 }
             ?: MAX_UNPAIRED_METERS
@@ -95,6 +103,18 @@ class SectionTracker {
             return SectionEvent.AverageTooHigh
         }
         return null
+    }
+
+    private fun advice(section: SpeedCamera, fix: Fix, seconds: Double): Int? {
+        val end = section.end ?: return null
+        val limitMps = (section.limitKph ?: return null) / 3.6
+        // Seconds by which the car is ahead of one driving at the limit.
+        val lead = travelled / limitMps - seconds
+        if (lead <= 0) return null
+        // The straight line is never longer than the road, so a bend can only make the advice slower, not too fast.
+        val left = distanceMeters(fix.lat, fix.lon, end.lat, end.lon)
+        val speedMps = left / (left / limitMps + lead)
+        return if (speedMps < limitMps * MIN_ADVICE_RATIO) null else (speedMps * 3.6).toInt()
     }
 
     /** A gantry counts as passed when the distance to it starts growing after having been small. */
@@ -135,11 +155,13 @@ class SectionTracker {
         travelled = 0.0
         lastWarning = 0L
         averageKph = fix.speedKph
+        adviceKph = null
     }
 
     private fun close() {
         open = null
         averageKph = null
+        adviceKph = null
         approaching = null
         closest = Double.MAX_VALUE
     }
@@ -150,6 +172,8 @@ class SectionTracker {
         const val REARM_METERS = 150.0
         const val MIN_SECTION_METERS = 80.0
         const val MAX_UNPAIRED_METERS = 5_000.0
+        /** Slower than this would hold up traffic; 78 km/h on a motorway. */
+        const val MIN_ADVICE_RATIO = 0.6
         const val MAX_GAP_MS = 60_000L
         const val FIRST_WARNING_MS = 10_000L
         const val REPEAT_WARNING_MS = 30_000L

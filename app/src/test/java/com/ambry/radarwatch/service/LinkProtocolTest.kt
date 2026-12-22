@@ -22,7 +22,7 @@ class LinkProtocolTest {
         val sent = Snapshot(
             WatchState(
                 mode = Mode.DRIVING, fix = Fix(50.0, 14.5, 25.0, 359.5, timeMs = 0), ahead = listOf(CameraAhead(near, 111.0)),
-                around = listOf(near), sectionAverageKph = 81.5, sectionLimitKph = 80, roadLimitKph = 90, gpsOff = true, signCameraOn = true,
+                around = listOf(near), sectionAverageKph = 81.5, sectionLimitKph = 80, sectionAdviceKph = 72, roadLimitKph = 90, gpsOff = true, signCameraOn = true,
                 cameraCount = 1234, updating = true, eventVersion = 7, legalWarning = "Pozor", internet = "Bluetooth",
                 dashcamRecording = true, dashcamBufferSeconds = 60, dashcamSavedCount = 2, dashcamSaving = true,
             ),
