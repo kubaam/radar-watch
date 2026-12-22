@@ -8,7 +8,7 @@ Android aplikace, která běží pořád na pozadí a za jízdy česky hlásí r
 |---|---|---|
 | GPS + databáze | Pevné radary, semafory s kamerou, úseková měření, úseky vyhrazené pro mobilní radary | Hlavní zdroj, přesný tak, jak jsou přesná data |
 | Vlastní hlášení | Místa uložená tlačítkem „Radar tady“ | Jen v tomto telefonu |
-| Kamera | Cedule „Měření rychlosti“, „Úsekové měření“, „Radar“ (čtení textu přímo v telefonu) | Doplněk, telefon musí být v držáku |
+| Kamera (volitelná, výchozí stav vypnuto) | Cedule „Měření rychlosti“, „Úsekové měření“, „Radar“ (čtení textu přímo v telefonu) | Doplněk, telefon musí být v držáku |
 | Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Gatsometer, Redflex, Tattile a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
 
 **Co telefon neumí:** zachytit samotný radarový paprsek (24 a 34 GHz) ani laser. Žádný telefon na to nemá přijímač. Mobilní hlídku mimo známé místo proto aplikace nepozná.
