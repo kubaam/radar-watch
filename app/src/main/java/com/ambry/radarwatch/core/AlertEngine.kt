@@ -26,9 +26,9 @@ class AlertEngine {
 
     /**
      * At most one alert per fix: the closest camera that has something new to say.
-     * [inSection] silences section gantries, because the driver already hears about that section.
+     * [covered] silences the gantries of a section the driver has already been told about.
      */
-    fun onFix(fix: Fix, ahead: List<CameraAhead>, inSection: Boolean = false): CameraAlert? {
+    fun onFix(fix: Fix, ahead: List<CameraAhead>, covered: (SpeedCamera) -> Boolean = { false }): CameraAlert? {
         warned.removeAll {
             fix.timeMs - it.lastSeenMs > FORGET_MS ||
                 distanceMeters(fix.lat, fix.lon, it.camera.lat, it.camera.lon) > FORGET_METERS
@@ -39,7 +39,7 @@ class AlertEngine {
         val near = nearMeters(fix.speedMps)
         for ((camera, distance) in ahead) {
             if (distance > lead) break
-            if (inSection && camera.kind == CameraKind.SECTION) continue
+            if (covered(camera)) continue
             val speeding = camera.limitKph != null && fix.speedKph > camera.limitKph + TOLERANCE_KPH
             val stage = if (distance <= near) CameraAlert.Stage.NEAR else CameraAlert.Stage.FAR
             // The same device often comes from two databases a few metres apart: treat it as one.
@@ -61,11 +61,16 @@ class AlertEngine {
     }
 
     private fun isAhead(fix: Fix, heading: Double, camera: SpeedCamera, distance: Double): Boolean {
-        if (!camera.measures(heading)) return false
         val offAxis = angleBetween(heading, bearingDegrees(fix.lat, fix.lon, camera.lat, camera.lon))
         if (offAxis >= 90) return false
-        // Roads bend, so accept a wide cone far away and a road-width corridor close by.
-        return offAxis <= CONE_DEGREES || distance * sin(offAxis * PI / 180) < CORRIDOR_METERS
+        val sideways = distance * sin(offAxis * PI / 180)
+        val near = distance <= nearMeters(fix.speedMps)
+        // Close to the camera only the clearly opposite direction is ruled out: some axes in the databases
+        // are plain wrong, and the car may be just turning into the measured road.
+        if (!camera.measures(heading)) return near && sideways < ROAD_METERS && camera.measures(heading, 125.0)
+        if (fix.estimated && offAxis <= ESTIMATED_CONE_DEGREES) return true
+        // Roads bend, so accept a wide cone far away, a corridor closer by and any bend just before the camera.
+        return offAxis <= CONE_DEGREES || sideways < CORRIDOR_METERS || near
     }
 
     companion object {
@@ -73,7 +78,9 @@ class AlertEngine {
         const val TOLERANCE_KPH = 3
         private const val MIN_SPEED_KPH = 15.0
         private const val CONE_DEGREES = 25.0
+        private const val ESTIMATED_CONE_DEGREES = 75.0
         private const val CORRIDOR_METERS = 40.0
+        private const val ROAD_METERS = 25.0
         private const val SAME_PLACE_METERS = 120.0
         private const val FORGET_METERS = 2_500.0
         private const val FORGET_MS = 10 * 60_000L

@@ -20,6 +20,13 @@ class DataTest {
     }
 
     @Test
+    fun `bundled data of the city of Most parses`() {
+        val cameras = Parsers.most(asset("most.geojson"))
+        assertEquals(21, cameras.size)
+        assertTrue(cameras.all { it.lat in 50.4..50.6 && it.lon in 13.5..13.8 })
+    }
+
+    @Test
     fun `bundled OpenStreetMap file gives every kind of place`() {
         val cameras = Parsers.overpass(asset("osm_cz.json"))
         val kinds = cameras.groupingBy { it.kind }.eachCount()
@@ -70,6 +77,18 @@ class DataTest {
         for (text in listOf("", "PRAHA 12", "RYCHLOOBČERSTVENÍ", "MĚŘENÍ EMISÍ", "PARDUBICE")) {
             assertFalse(text, SignText.isEnforcementSign(text))
         }
+    }
+
+    @Test
+    fun `finds makers in monitor mode frames`() {
+        val beacon = "20:18:56 6.0 Mb/s 5180 MHz 11a -68dBm signal BSSID:02:11:22:33:44:55 DA:ff:ff:ff:ff:ff:ff SA:02:11:22:33:44:55 Beacon (GATSO-7) [6.0* 9.0 Mbit] ESS"
+        val station = "20:18:57 2412 MHz 11g -80dBm signal RA:02:11:22:33:44:55 TA:48:e3:c3:0a:0b:0c Request-To-Send"
+        assertEquals("GATSO" to "02:11:22:33:44:55", RadioSignatures.matchFrame(beacon))
+        assertEquals("Jenoptik" to "48:e3:c3:0a:0b:0c", RadioSignatures.matchFrame(station))
+        assertNull(RadioSignatures.matchFrame(beacon.replace("GATSO-7", "Domov")))
+        val filter = Regex(RadioSignatures.framePattern, RegexOption.IGNORE_CASE)
+        assertTrue(filter.containsMatchIn(beacon) && filter.containsMatchIn(station))
+        assertFalse(filter.containsMatchIn(beacon.replace("GATSO-7", "Domov")))
     }
 
     @Test

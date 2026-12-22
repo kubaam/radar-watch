@@ -62,7 +62,8 @@ class DriveTest {
         val along = listOf(camera(2000.0, travel = 180, eitherWay = true))
         assertEquals(1, alerts(drive(0.0, 3000.0, 50.0), along).size)
         assertEquals(1, alerts(drive(3000.0, 0.0, 50.0), along).size)
-        assertTrue(alerts(drive(0.0, 3000.0, 50.0), listOf(camera(2000.0, travel = 90, eitherWay = true))).isEmpty())
+        val aside = lon0 + 60 / (METERS_PER_DEGREE * 0.6428)
+        assertTrue(alerts(drive(0.0, 3000.0, 50.0), listOf(camera(2000.0, travel = 90, eitherWay = true, lon = aside))).isEmpty())
     }
 
     @Test
@@ -72,10 +73,10 @@ class DriveTest {
     }
 
     @Test
-    fun `gantries are silent inside a section, other cameras are not`() {
+    fun `covered cameras are silent, others are not`() {
         val engine = AlertEngine()
         val cameras = listOf(camera(2000.0, kind = CameraKind.SECTION), camera(2500.0, ref = "b"))
-        val alerts = drive(0.0, 3000.0, 50.0).mapNotNull { engine.onFix(it, engine.ahead(it, cameras), inSection = true) }
+        val alerts = drive(0.0, 3000.0, 50.0).mapNotNull { fix -> engine.onFix(fix, engine.ahead(fix, cameras)) { it.kind == CameraKind.SECTION } }
         assertEquals(listOf(CameraKind.SPOT), alerts.map { it.camera.kind })
     }
 
@@ -107,6 +108,14 @@ class DriveTest {
         val events = sections(drive(0.0, 6000.0, 50.0), listOf(left, next))
         assertEquals(listOf(SectionEvent.Started, SectionEvent.Started), events.dropLast(1))
         assertTrue(events.last() is SectionEvent.Ended)
+    }
+
+    @Test
+    fun `measures two sections that share a gantry`() {
+        val first = camera(500.0, ref = "1", kind = CameraKind.SECTION, endMeters = 1500.0)
+        val second = camera(1510.0, ref = "2", kind = CameraKind.SECTION, endMeters = 2500.0)
+        val events = sections(drive(0.0, 4000.0, 50.0), listOf(first, second))
+        assertEquals(2, events.filterIsInstance<SectionEvent.Ended>().size)
     }
 
     @Test
@@ -156,6 +165,17 @@ class DriveTest {
     fun `leaving a section early ends it silently`() {
         val events = sections(drive(0.0, 20_000.0, 50.0), listOf(camera(500.0, kind = CameraKind.SECTION, endMeters = 1500.0).copy(end = GeoPoint(north(1500.0), lon0 + 0.1))))
         assertEquals(listOf<SectionEvent>(SectionEvent.Started), events)
+    }
+
+    @Test
+    fun `an estimated position moves with the car and expires`() {
+        val fix = Fix(lat0, lon0, 20.0, 90.0, 1_000)
+        val later = fix.continuedTo(6_000)!!
+        assertEquals(100.0, distanceMeters(lat0, lon0, later.lat, later.lon), 0.5)
+        assertEquals(90.0, bearingDegrees(lat0, lon0, later.lat, later.lon), 0.5)
+        assertTrue(later.estimated)
+        assertNull(fix.continuedTo(40_000))
+        assertNull(fix.copy(bearing = null).continuedTo(6_000))
     }
 
     @Test

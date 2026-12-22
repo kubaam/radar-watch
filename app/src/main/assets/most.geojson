@@ -1,0 +1,28 @@
+{
+"type": "FeatureCollection",
+"name": "RychlostniRadary",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"features": [
+{ "type": "Feature", "properties": { "OBJECTID": 1, "ID": 1, "LOKALITA": "Josefa Suka", "V_PROVOZU": 1, "SMER": 315, "GPS": "50° 30,1263'N 13° 39,4096'E" }, "geometry": { "type": "Point", "coordinates": [ 13.656826352000053, 50.502104901000052 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 2, "ID": 2, "LOKALITA": "Průběžná", "V_PROVOZU": 1, "SMER": 225, "GPS": "50° 29,9826'N 13° 37,6154'E" }, "geometry": { "type": "Point", "coordinates": [ 13.626922609000076, 50.499710606000065 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 3, "ID": 3, "LOKALITA": "Višňová", "V_PROVOZU": 1, "SMER": 25, "GPS": "50° 29,6356'N 13° 39,3375'E" }, "geometry": { "type": "Point", "coordinates": [ 13.655625600000064, 50.493927217000078 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 4, "ID": 4, "LOKALITA": "Jana Palacha", "V_PROVOZU": 1, "SMER": 100, "GPS": "50° 29,8917'N 13° 39,0786'E" }, "geometry": { "type": "Point", "coordinates": [ 13.651310652000063, 50.498194476000037 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 5, "ID": 5, "LOKALITA": "Pod Lajsníkem", "V_PROVOZU": 1, "SMER": 40, "GPS": "50° 30,0004'N 13° 39,8256'E" }, "geometry": { "type": "Point", "coordinates": [ 13.663760828000022, 50.500006635000034 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 6, "ID": 6, "LOKALITA": "Československé armády", "V_PROVOZU": 0, "SMER": 30, "GPS": "50° 30,615'N 13° 38,1153'E" }, "geometry": { "type": "Point", "coordinates": [ 13.635255332000042, 50.510249830000078 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 7, "ID": 7, "LOKALITA": "Jana Opletala", "V_PROVOZU": 0, "SMER": 290, "GPS": "50° 30,847'N 13° 37,9282'E" }, "geometry": { "type": "Point", "coordinates": [ 13.632136366000054, 50.514117273000068 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 8, "ID": 8, "LOKALITA": "Mostecká", "V_PROVOZU": 1, "SMER": 190, "GPS": "50° 29,3749'N 13° 40,3215'E" }, "geometry": { "type": "Point", "coordinates": [ 13.672024398000076, 50.489581581000039 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 9, "ID": 9, "LOKALITA": "Josefa Skupy", "V_PROVOZU": 0, "SMER": 290, "GPS": "50° 30,3721'N 13° 38,3242'E" }, "geometry": { "type": "Point", "coordinates": [ 13.638736184000038, 50.506200982000053 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 10, "ID": 10, "LOKALITA": "Okružní", "V_PROVOZU": 0, "SMER": 270, "GPS": "50° 29,5236'N 13° 39,4198'E" }, "geometry": { "type": "Point", "coordinates": [ 13.656996345000039, 50.492059658000073 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 11, "ID": 11, "LOKALITA": "Vtelenská", "V_PROVOZU": 1, "SMER": 200, "GPS": "50° 29,6885'N 13° 40,3825'E" }, "geometry": { "type": "Point", "coordinates": [ 13.673042359000021, 50.494807815000058 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 12, "ID": 12, "LOKALITA": "Zdeňka Štěpánka", "V_PROVOZU": 0, "SMER": 90, "GPS": "50° 29,621'N 13° 38,2961'E" }, "geometry": { "type": "Point", "coordinates": [ 13.63826806000003, 50.493683844000032 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 13, "ID": 13, "LOKALITA": "Okružní", "V_PROVOZU": 0, "SMER": 245, "GPS": "50° 29,578'N 13° 39,7906'E" }, "geometry": { "type": "Point", "coordinates": [ 13.663176442000065, 50.492967209000028 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 14, "ID": 14, "LOKALITA": "Višňová", "V_PROVOZU": 0, "SMER": 200, "GPS": "50° 29,6963'N 13° 39,3523'E" }, "geometry": { "type": "Point", "coordinates": [ 13.655871913000055, 50.494938930000046 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 15, "ID": 15, "LOKALITA": "Chomutovská", "V_PROVOZU": 0, "SMER": 120, "GPS": "50° 30,4507'N 13° 38,6736'E" }, "geometry": { "type": "Point", "coordinates": [ 13.641112598000063, 50.515607701000079 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 17, "ID": 16, "LOKALITA": "Bělehradská", "V_PROVOZU": 0, "SMER": 20, "GPS": "50° 30,4507'N 13° 38,6736'E" }, "geometry": { "type": "Point", "coordinates": [ 13.644560762000026, 50.507511719000036 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 18, "ID": 17, "LOKALITA": "tř. Budovatelů (bl. 369)", "V_PROVOZU": 1, "SMER": 35, "GPS": "50° 29,7999'N 13° 38,1806'E" }, "geometry": { "type": "Point", "coordinates": [ 13.636343660000023, 50.496665225000072 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 19, "ID": 18, "LOKALITA": "Jiřího z Poděbrad", "V_PROVOZU": 1, "SMER": 200, "GPS": "50° 30,1931'N 13° 38,6927'E" }, "geometry": { "type": "Point", "coordinates": [ 13.644877559000065, 50.503217838000069 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 20, "ID": 19, "LOKALITA": "Sportovní", "V_PROVOZU": 1, "SMER": 250, "GPS": "50° 29,7885'N 13° 37,262'E" }, "geometry": { "type": "Point", "coordinates": [ 13.621033601000022, 50.496475107000037 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 21, "ID": 20, "LOKALITA": "Zdeňka Štěpánka (bl. 346)", "V_PROVOZU": 1, "SMER": 270, "GPS": "50° 29,6901'N 13° 38,459'E " }, "geometry": { "type": "Point", "coordinates": [ 13.639972239000031, 50.493981203000033 ] } },
+{ "type": "Feature", "properties": { "OBJECTID": 22, "ID": 21, "LOKALITA": "Tvrzova", "V_PROVOZU": 1, "SMER": 70, "GPS": "50.5232658N, 13.6225033E" }, "geometry": { "type": "Point", "coordinates": [ 13.622543848000078, 50.523247388000073 ] } }
+]
+}

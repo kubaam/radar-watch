@@ -84,6 +84,7 @@ class Actions(
     val setRadio: (Boolean) -> Unit,
     val setSigns: (Boolean) -> Unit,
     val setRoot: (Boolean) -> Unit,
+    val setMonitor: (Boolean) -> Unit,
     val openAppSettings: () -> Unit,
     val switchLocationOn: () -> Unit,
 )
@@ -133,6 +134,11 @@ fun WatchScreen(
                     if (rootBusy) "Nastavuji…" else "Hlídací proces oživí aplikaci, hledání Wi‑Fi bez omezení",
                     options.root, !rootBusy, actions.setRoot,
                 )
+                if (options.root) Option(
+                    "Zachytávat veškerou Wi‑Fi",
+                    "Slyší i zařízení, která síť nevysílají. Za jízdy odpojí telefon od Wi‑Fi.",
+                    options.monitor && options.radio, options.radio, actions.setMonitor,
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -152,7 +158,7 @@ fun WatchScreen(
             }
             if (events.isNotEmpty()) EventLog(events)
             Text(
-                "Data: © přispěvatelé OpenStreetMap (ODbL), MapAtlas (CC BY 4.0). Databáze nejsou úplné, řiďte se značkami.",
+                "Data: © přispěvatelé OpenStreetMap (ODbL), MapAtlas (CC BY 4.0), město Most. Databáze nejsou úplné, řiďte se značkami.",
                 color = Muted, fontSize = 13.sp,
             )
         }

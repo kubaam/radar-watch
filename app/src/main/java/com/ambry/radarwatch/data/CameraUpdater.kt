@@ -25,6 +25,7 @@ class CameraUpdater(context: Context) {
         if ("$MAPATLAS_REGION$HOME_COUNTRY" !in known) {
             db.replaceRegion("$MAPATLAS_REGION$HOME_COUNTRY", Parsers.mapAtlas(asset("mapatlas_cz.geojson")), 0)
         }
+        if (MOST_REGION !in known) db.replaceRegion(MOST_REGION, Parsers.most(asset("most.geojson")), 0)
         if (OSM_REGION !in known) {
             db.replaceRegion(OSM_REGION, Parsers.overpass(asset("osm_cz.json")), 0)
         }
@@ -67,6 +68,7 @@ class CameraUpdater(context: Context) {
                 Parsers.mapAtlas(request("https://mapatlas.eu/data/camera-index/$country.geojson"))
             }
         }
+        update(MOST_REGION, "Město Most") { Parsers.most(request(MOST_DATA)) }
         update(OSM_REGION, "OpenStreetMap $HOME_COUNTRY") { Parsers.overpass(request(OSM_EXTRACT)) }
         val extractFresh = now - (db.regionUpdates()[OSM_REGION] ?: 0) <= MAX_AGE_MS
         if (position != null && !(extractFresh && position in HOME_AREA && countries.size == 1)) {
@@ -111,6 +113,9 @@ class CameraUpdater(context: Context) {
     companion object {
         const val HOME_COUNTRY = "CZ"
         private const val MAPATLAS_REGION = "mapatlas:"
+        private const val MOST_REGION = "most"
+        private const val MOST_DATA =
+            "https://opendata.mesto-most.cz/api/download/v1/items/05e82cc6b3c8497b8a8abc5101ac5ce7/geojson?layers=10"
         private const val OSM_REGION = "osm:$HOME_COUNTRY"
 
         /** Rebuilt weekly by .github/workflows/data.yml; the public Overpass servers are often overloaded. */

@@ -30,12 +30,13 @@ data class Options(
     val radio: Boolean,
     val signs: Boolean,
     val root: Boolean,
+    val monitor: Boolean,
     val backgroundLocation: Boolean,
 )
 
 class MainActivity : ComponentActivity() {
     private lateinit var settings: Settings
-    private var options by mutableStateOf(Options(false, false, false, false, false, false))
+    private var options by mutableStateOf(Options(false, false, false, false, false, false, false))
     private var message by mutableStateOf<String?>(null)
     private var rootBusy by mutableStateOf(false)
 
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
                     setRadio = { settings.radio = it; refresh(); reapply() },
                     setSigns = ::setSigns,
                     setRoot = ::setRoot,
+                    setMonitor = { settings.monitor = it; refresh(); reapply() },
                     switchLocationOn = ::switchLocationOn,
                     openAppSettings = {
                         startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
@@ -87,7 +89,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         options = Options(
-            settings.watching, settings.voice, settings.radio, settings.signs, settings.root,
+            settings.watching, settings.voice, settings.radio, settings.signs, settings.root, settings.monitor,
             Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
         )
     }
@@ -103,7 +105,10 @@ class MainActivity : ComponentActivity() {
         val needed = buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
             add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_SCAN)
+            if (Build.VERSION.SDK_INT >= 31) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }.filterNot(::granted)
         if (needed.isEmpty()) startWatching() else watchPermissions.launch(needed.toTypedArray())

@@ -12,6 +12,7 @@ data class GeoBox(val south: Double, val west: Double, val north: Double, val ea
 object Parsers {
     const val SOURCE_MAPATLAS = "mapatlas"
     const val SOURCE_OSM = "osm"
+    const val SOURCE_MOST = "most"
 
     /**
      * MapAtlas Camera Index GeoJSON, one file per country. Checked against OpenStreetMap relations,
@@ -35,6 +36,21 @@ object Parsers {
                 limitKph = properties.intOrNull("limitKph") ?: properties.intOrNull("limitMaxKph"),
                 travelDeg = properties.intOrNull("facingDeg"),
                 eitherWay = true,
+            )
+        }
+
+    /**
+     * GeoJSON of the city of Most. The city moves its radars between these places, so the ones out
+     * of use at the moment count too.
+     */
+    fun most(json: String): List<SpeedCamera> =
+        JSONObject(json).getJSONArray("features").objects().mapNotNull { feature ->
+            val position = feature.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return@mapNotNull null
+            val properties = feature.getJSONObject("properties")
+            camera(
+                SOURCE_MOST, properties.getInt("OBJECTID").toString(), CameraKind.SPOT,
+                GeoPoint(position.getDouble(1), position.getDouble(0)), null,
+                properties.intOrNull("SMER"), eitherWay = true,
             )
         }
 

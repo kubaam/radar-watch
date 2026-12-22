@@ -9,9 +9,20 @@ Android aplikace, která běží pořád na pozadí a za jízdy česky hlásí r
 | GPS + databáze | Pevné radary, semafory s kamerou, úseková měření, úseky vyhrazené pro mobilní radary | Hlavní zdroj, přesný tak, jak jsou přesná data |
 | Vlastní hlášení | Místa uložená tlačítkem „Radar tady“ | Jen v tomto telefonu |
 | Kamera | Cedule „Měření rychlosti“, „Úsekové měření“, „Radar“ (čtení textu přímo v telefonu) | Doplněk, telefon musí být v držáku |
-| Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Gatsometer, Redflex, Tattile a dalších podle MAC adresy | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
+| Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Gatsometer, Redflex, Tattile a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
 
 **Co telefon neumí:** zachytit samotný radarový paprsek (24 a 34 GHz) ani laser. Žádný telefon na to nemá přijímač. Mobilní hlídku mimo známé místo proto aplikace nepozná.
+
+## Kolik radarů mine
+
+`MissRateTest` projede každé známé místo v ČR po skutečných silnicích z OpenStreetMap, ze všech směrů a s chybou GPS:
+
+| Podmínky | Průjezdů | Zmeškaných |
+|---|---|---|
+| Funkční GPS (běžná jízda, jiný šum, rychlost ×1,4, dvojnásobná chyba polohy) | 45 001 | 0 |
+| Náhodné 8s výpadky GPS | 11 234 | 7 (0,06 %) |
+
+Čísla platí jen pro místa **v databázi**. Ta úplná není: z 21 měřených míst, která zveřejňuje město Most, jich OpenStreetMap a MapAtlas znaly tři. V nejistotě aplikace raději varuje, takže asi každé páté hlášení patří radaru na vedlejší silnici.
 
 ## Úsekové měření
 
@@ -20,6 +31,8 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 ## Běh na pozadí
 
 - Při stání je GPS vypnuté a čeká se na hardwarový pohybový senzor. Po rozjezdu se GPS zapne na 1 měření za sekundu, po 5 minutách stání zase usne.
+- Probudí se i připojením nabíječky nebo autorádia přes Bluetooth.
+- Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
 
@@ -31,7 +44,8 @@ Přepínač „Využít root“:
 - udělí oprávnění a výjimku z úspory baterie,
 - hledá Wi‑Fi každých 10 s (bez rootu Android dovolí 4 hledání za 2 minuty),
 - umožní kameře běžet i po startu z pozadí,
-- zapne polohu jedním klepnutím.
+- zapne polohu jedním klepnutím,
+- volitelně zachytává veškerý provoz Wi‑Fi v monitor módu. Jen za jízdy a telefon je při tom odpojený od Wi‑Fi. Vyzkoušeno na POCO F1.
 
 Pokud se Magisk nezeptá, povolte aplikaci ručně v záložce Superuser. Vypnutí přepínače skript i výjimku odstraní.
 
@@ -41,8 +55,9 @@ Pokud se Magisk nezeptá, povolte aplikaci ručně v záložce Superuser. Vypnut
 |---|---|---|
 | [OpenStreetMap](https://www.openstreetmap.org/copyright), výtah z [Geofabrik](https://download.geofabrik.de/) | ODbL | Týdně workflow [data.yml](.github/workflows/data.yml), v zahraničí a při výpadku Overpass API |
 | [MapAtlas Camera Index](https://mapatlas.eu/camera-index) | CC BY 4.0 | Týdně, při cestě do ciziny i soubor dané země. Snímek je z května 2024 |
+| [Město Most](https://opendata.mesto-most.cz/) | CC0 | Týdně |
 
-Aplikace si výtah stahuje z tohoto repozitáře, což funguje jen u veřejného repozitáře. U soukromého dostane 404 a použije Overpass API.
+Trasy pro test (`routes.txt.gz`) jsou odvozené z OpenStreetMap a platí pro ně ODbL.
 
 Směr měření v datech není spolehlivý: `facingDeg` z MapAtlas souhlasí se směrem jízdy asi v polovině případů a `direction` v OSM je zhruba u pětiny kamer obrácený (ověřeno proti relacím `enforcement`). Aplikace ho proto bere jen jako osu silnice a varuje v obou směrech. Přesný směr používá jen u relací.
 

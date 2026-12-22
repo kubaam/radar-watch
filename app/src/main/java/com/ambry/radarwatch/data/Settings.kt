@@ -17,6 +17,9 @@ class Settings(context: Context) {
     var signs by flag(false)
     var root by flag(false)
 
+    /** Capture all Wi-Fi traffic while driving; needs root and a Qualcomm chip, and turns Wi-Fi off meanwhile. */
+    var monitor by flag(false)
+
     private fun flag(default: Boolean) = object : ReadWriteProperty<Settings, Boolean> {
         override fun getValue(thisRef: Settings, property: KProperty<*>) = prefs.getBoolean(property.name, default)
         override fun setValue(thisRef: Settings, property: KProperty<*>, value: Boolean) =

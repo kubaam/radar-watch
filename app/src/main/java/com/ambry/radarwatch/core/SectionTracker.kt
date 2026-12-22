@@ -25,8 +25,17 @@ class SectionTracker {
 
     val limitKph: Int? get() = open?.limitKph
 
-    /** True inside a section whose end is known; an unpaired gantry may just as well have been an exit. */
-    val endKnown: Boolean get() = open?.end != null
+    /** True for all gantries along the section being measured. Sections that follow it are not covered. */
+    fun covers(camera: SpeedCamera): Boolean {
+        val section = open ?: return false
+        val end = section.end ?: return false
+        if (camera.kind != CameraKind.SECTION) return false
+        if (camera.id == section.id) return true
+        val detour = distanceMeters(camera.lat, camera.lon, section.lat, section.lon) +
+            distanceMeters(camera.lat, camera.lon, end.lat, end.lon) -
+            distanceMeters(section.lat, section.lon, end.lat, end.lon)
+        return camera.end == null && detour < REARM_METERS
+    }
     var averageKph: Double? = null
         private set
 
@@ -70,6 +79,12 @@ class SectionTracker {
             }
             if (travelled >= MIN_SECTION_METERS) {
                 close()
+                // Sections often follow one another: the gantry that ends one starts the next.
+                cameras.firstOrNull { next ->
+                    next.kind == CameraKind.SECTION && next.end != null && next.id != section.id &&
+                        fix.bearing != null && next.measures(fix.bearing) &&
+                        distanceMeters(passed.lat, passed.lon, next.lat, next.lon) < REARM_METERS
+                }?.let { start(it, fix) }
                 return SectionEvent.Ended(average, section.limitKph)
             }
         }

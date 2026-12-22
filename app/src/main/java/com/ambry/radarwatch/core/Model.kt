@@ -1,5 +1,9 @@
 package com.ambry.radarwatch.core
 
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
 enum class CameraKind {
     SPOT,
     SIGNAL,
@@ -31,14 +35,10 @@ data class SpeedCamera(
 ) {
     val id: String get() = "$source:$ref"
 
-    fun measures(heading: Double): Boolean {
+    /** [tolerance] should tell apart the opposite direction and still allow for a bend in the road. */
+    fun measures(heading: Double, tolerance: Double = 80.0): Boolean {
         val off = angleBetween(heading, (travelDeg ?: return true).toDouble())
-        return off <= DIRECTION_TOLERANCE || (eitherWay && off >= 180 - DIRECTION_TOLERANCE)
-    }
-
-    private companion object {
-        /** Generous, because the stored direction may span a bend in the road. */
-        const val DIRECTION_TOLERANCE = 60.0
+        return off <= tolerance || (eitherWay && off >= 180 - tolerance)
     }
 }
 
@@ -49,6 +49,26 @@ data class Fix(
     val speedMps: Double,
     val bearing: Double?,
     val timeMs: Long,
+    /** True for a position made up by [continuedTo], which misses any bend since the last real one. */
+    val estimated: Boolean = false,
 ) {
     val speedKph: Double get() = speedMps * 3.6
+
+    /** Where the car is by now if it kept going straight; bridges GPS outages and short tunnels. */
+    fun continuedTo(nowMs: Long): Fix? {
+        val heading = (bearing ?: return null) * PI / 180
+        val elapsed = nowMs - timeMs
+        if (elapsed !in 1..MAX_OUTAGE_MS) return null
+        val meters = speedMps * elapsed / 1000
+        return copy(
+            lat = lat + meters * cos(heading) / METERS_PER_DEGREE,
+            lon = lon + meters * sin(heading) / METERS_PER_DEGREE / cos(lat * PI / 180),
+            timeMs = nowMs,
+            estimated = true,
+        )
+    }
+
+    private companion object {
+        const val MAX_OUTAGE_MS = 30_000L
+    }
 }

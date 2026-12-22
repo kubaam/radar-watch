@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -68,6 +69,7 @@ class WatchService : LifecycleService() {
     private lateinit var updater: CameraUpdater
     private lateinit var announcer: Announcer
     private lateinit var radio: RadioScanner
+    private lateinit var monitor: WifiMonitor
     private lateinit var signs: SignCamera
     private lateinit var locations: LocationManager
     private lateinit var sensors: SensorManager
@@ -85,6 +87,9 @@ class WatchService : LifecycleService() {
     private var lastFixAt = 0L
     private var lastMovementAt = 0L
     private var gpsLostSaid = true
+
+    /** Seen going faster than anyone walks since the last parking. */
+    private var riding = false
     private var lastSignAt = -SIGN_COOLDOWN_MS
     private var shownStatus = ""
     private val radioHits = HashMap<String, Long>()
@@ -128,9 +133,10 @@ class WatchService : LifecycleService() {
         }
     }
 
-    private val powerReceiver = object : BroadcastReceiver() {
+    /** A charger or a car radio connecting usually means that a ride is about to start. */
+    private val carReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            worker.post { if (mode == Mode.PARKED) enterDriving("připojeno napájení") }
+            worker.post { if (mode == Mode.PARKED) enterDriving("připojeno napájení nebo Bluetooth") }
         }
     }
 
@@ -141,6 +147,17 @@ class WatchService : LifecycleService() {
         }
     }
 
+    /** Keeps warning from an estimated position while GPS is silent. */
+    private val bridge = object : Runnable {
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            if (mode == Mode.DRIVING && now - lastFixAt >= BRIDGE_AFTER_MS) {
+                lastFix?.let { fix -> fix.continuedTo(fix.timeMs + now - lastFixAt) }?.let(::watchCameras)
+            }
+            worker.postDelayed(this, 1_000)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         settings = Settings(this)
@@ -148,6 +165,10 @@ class WatchService : LifecycleService() {
         updater = CameraUpdater(this)
         announcer = Announcer(this)
         radio = RadioScanner(this) { maker, mac -> worker.post { onRadioHit(maker, mac) } }
+        monitor = WifiMonitor(
+            onHit = { maker, mac -> worker.post { onRadioHit(maker, mac) } },
+            onUnsupported = { worker.post { settings.monitor = false; event("Čip Wi‑Fi neumí zachytávat veškerý provoz") } },
+        )
         signs = SignCamera(this, this) { worker.post(::onSign) }
         locations = getSystemService(LocationManager::class.java)
         sensors = getSystemService(SensorManager::class.java)
@@ -163,7 +184,9 @@ class WatchService : LifecycleService() {
             },
         )
         ContextCompat.registerReceiver(
-            this, powerReceiver, IntentFilter(Intent.ACTION_POWER_CONNECTED), ContextCompat.RECEIVER_NOT_EXPORTED,
+            this, carReceiver,
+            IntentFilter(Intent.ACTION_POWER_CONNECTED).apply { addAction(BluetoothDevice.ACTION_ACL_CONNECTED) },
+            ContextCompat.RECEIVER_EXPORTED,
         )
     }
 
@@ -189,7 +212,7 @@ class WatchService : LifecycleService() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(powerReceiver)
+        unregisterReceiver(carReceiver)
         // The worker must be finished first, or it could start GPS again behind our back.
         worker.removeCallbacksAndMessages(null)
         thread.quitSafely()
@@ -199,6 +222,7 @@ class WatchService : LifecycleService() {
         locations.removeUpdates(passiveListener)
         motionSensor()?.let { sensors.cancelTriggerSensor(motionListener, it) }
         radio.stop()
+        monitor.stop()
         signs.release()
         announcer.release()
         wakeLock.release()
@@ -241,6 +265,7 @@ class WatchService : LifecycleService() {
         locations.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 5_000, 0f, passiveListener, thread.looper)
         enterDriving("start")
         worker.postDelayed(tick, TICK_MS)
+        worker.postDelayed(bridge, 1_000)
         lifecycleScope.launch {
             while (true) {
                 update(force = false)
@@ -268,6 +293,7 @@ class WatchService : LifecycleService() {
         val sensor = motionSensor() ?: return // Without the sensor nothing could wake us, so keep GPS on.
         mode = Mode.PARKED
         lastFix = null
+        riding = false
         locations.removeUpdates(gpsListener)
         sensors.requestTriggerSensor(motionListener, sensor)
         wakeLock.release()
@@ -312,10 +338,13 @@ class WatchService : LifecycleService() {
         val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
         val signsOn = driving && settings.signs && cameraTypeGranted && unlocked && !hot
         val radioOn = driving && settings.radio && (Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_SCAN))
+        // Only on a real ride, because the phone loses its normal Wi-Fi connection meanwhile.
+        val monitorOn = driving && riding && settings.radio && settings.root && settings.monitor
         ContextCompat.getMainExecutor(this).execute {
             if (mode == Mode.OFF) return@execute
             if (signsOn) signs.start() else signs.stop()
             if (radioOn) radio.start(asRoot = settings.root) else radio.stop()
+            if (monitorOn) monitor.start() else monitor.stop()
         }
         WatchState.flow.update { it.copy(signCameraOn = signsOn) }
     }
@@ -335,11 +364,14 @@ class WatchService : LifecycleService() {
             lastMovementAt = now
             gpsLostSaid = false
         }
+        if (!riding && fix.speedMps >= RIDING_MPS) {
+            riding = true
+            applyDetectors()
+        }
         reloadIfMoved(fix)
 
-        val ahead = engine.ahead(fix, loaded)
         val change = section.onFix(fix, loaded)
-        engine.onFix(fix, ahead, inSection = section.endKnown)?.let(::alert)
+        watchCameras(fix)
         when (change) {
             null -> Unit
             SectionEvent.Started -> {
@@ -353,6 +385,11 @@ class WatchService : LifecycleService() {
             }
             SectionEvent.AverageTooHigh -> if (settings.voice) announcer.say(R.raw.v_average_high, beeps = 2)
         }
+    }
+
+    private fun watchCameras(fix: Fix) {
+        val ahead = engine.ahead(fix, loaded)
+        engine.onFix(fix, ahead, covered = section::covers)?.let(::alert)
         publish(ahead)
     }
 
@@ -528,6 +565,8 @@ class WatchService : LifecycleService() {
         private const val ID_ALERT = 2
 
         private const val MOVING_MPS = 3f
+        private const val RIDING_MPS = 5.0
+        private const val BRIDGE_AFTER_MS = 1_800L
         private const val TICK_MS = 10_000L
         private const val TRIAL_MS = 120_000L
         private const val PARK_AFTER_MS = 5 * 60_000L

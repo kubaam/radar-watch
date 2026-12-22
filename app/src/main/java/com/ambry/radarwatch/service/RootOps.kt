@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 object RootOps {
     private const val TAG = "RadarWatch"
     private const val SCRIPT = "/data/adb/service.d/radar-watch.sh"
+    private const val MONITOR = "/data/adb/radar-watch/monitor.sh"
     private const val STATE_DIR = "/data/adb/radar-watch"
 
     /**
@@ -20,6 +21,7 @@ object RootOps {
     fun enable(context: Context): Boolean {
         val pkg = context.packageName
         val watchdog = context.resources.openRawResource(R.raw.watchdog).bufferedReader().use { it.readText() }
+        val monitor = context.resources.openRawResource(R.raw.monitor).bufferedReader().use { it.readText() }
         val grants = PERMISSIONS.joinToString("\n") { "pm grant $pkg android.permission.$it" }
         return run(
             """
@@ -29,6 +31,7 @@ object RootOps {
             cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow
             mkdir -p $STATE_DIR
             """.trimIndent() + "\ncat > $SCRIPT <<'RADAR_WATCH_EOF'\n$watchdog\nRADAR_WATCH_EOF\n" +
+                "cat > $MONITOR <<'RADAR_WATCH_EOF'\n$monitor\nRADAR_WATCH_EOF\n" +
                 """
                 chmod 700 $SCRIPT
                 touch $STATE_DIR/enabled
@@ -44,6 +47,7 @@ object RootOps {
         """
         [ -f $STATE_DIR/pid ] && kill "$(cat $STATE_DIR/pid)" 2>/dev/null
         cmd deviceidle whitelist -${context.packageName}
+        [ -f $STATE_DIR/monitor ] && sh $MONITOR restore
         rm -rf $STATE_DIR $SCRIPT
         exit 0
         """.trimIndent(),
@@ -63,6 +67,17 @@ object RootOps {
     fun openWifiScanner(): Process? = try {
         ProcessBuilder("su", "-c", "while read -r _; do cmd wifi start-scan; done")
             .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
+    } catch (e: IOException) {
+        Log.i(TAG, "No root: ${e.message}")
+        null
+    }
+
+    /**
+     * Starts capturing all Wi-Fi frames that match [pattern]. The process prints READY or UNSUPPORTED
+     * first, then matching frames. Closing its input ends it and brings normal Wi-Fi back.
+     */
+    fun openWifiMonitor(pattern: String): Process? = try {
+        ProcessBuilder("su", "-c", "sh $MONITOR '$pattern'").redirectErrorStream(true).start()
     } catch (e: IOException) {
         Log.i(TAG, "No root: ${e.message}")
         null
@@ -92,6 +107,6 @@ object RootOps {
 
     private val PERMISSIONS = listOf(
         "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION",
-        "POST_NOTIFICATIONS", "BLUETOOTH_SCAN", "CAMERA",
+        "POST_NOTIFICATIONS", "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT", "CAMERA",
     )
 }
