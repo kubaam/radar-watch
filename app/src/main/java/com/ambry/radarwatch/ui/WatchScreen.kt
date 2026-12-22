@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ambry.radarwatch.core.AlertEngine
+import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.bearingDegrees
@@ -83,6 +86,10 @@ class Actions(
     val setVoice: (Boolean) -> Unit,
     val setRadio: (Boolean) -> Unit,
     val setSigns: (Boolean) -> Unit,
+    val setDashcam: (Boolean) -> Unit,
+    val setDashcamMinutes: (Int) -> Unit,
+    val setDashcamAudio: (Boolean) -> Unit,
+    val saveDashcamClip: () -> Unit,
     val setRoot: (Boolean) -> Unit,
     val setMonitor: (Boolean) -> Unit,
     val openAppSettings: () -> Unit,
@@ -140,6 +147,7 @@ fun WatchScreen(
                     options.monitor && options.radio, options.radio, actions.setMonitor,
                 )
             }
+            DashcamSection(options = options, state = state, actions = actions)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Databáze radarů", color = SignWhite, fontSize = 17.sp, fontWeight = FontWeight.Medium)
@@ -160,6 +168,60 @@ fun WatchScreen(
             Text(
                 "Data: © přispěvatelé OpenStreetMap (ODbL), MapAtlas (CC BY 4.0), město Most. Databáze nejsou úplné, řiďte se značkami.",
                 color = Muted, fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DashcamSection(options: Options, state: WatchState, actions: Actions) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Verge, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Option(
+            title = "Dashcam",
+            detail = when {
+                state.dashcamSaving -> "Ukládám video do Filmy/RadarWatch…"
+                state.dashcamRecording -> "Nahrává, v bufferu je ${state.dashcamBufferSeconds} s"
+                else -> "Za jízdy sama nahrává poslední minuty. Při nárazu nebo prudkém brzdění video uloží."
+            },
+            checked = options.dashcam,
+            enabled = true,
+            onChange = actions.setDashcam,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Buffer:", color = Muted, fontSize = 14.sp)
+            for (minutes in DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES) {
+                FilterChip(
+                    selected = options.dashcamMinutes == minutes,
+                    onClick = { actions.setDashcamMinutes(minutes) },
+                    label = { Text("$minutes min") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = SignBlue,
+                        selectedLabelColor = SignWhite,
+                        labelColor = SignWhite,
+                    ),
+                )
+            }
+        }
+        Option("Nahrávat zvuk", "Mikrofon nahraje i hovor v autě", options.dashcamAudio, options.dashcam, actions.setDashcamAudio)
+        val canSave = (state.dashcamRecording || state.dashcamBufferSeconds > 0) && !state.dashcamSaving
+        BigButton(
+            text = if (state.dashcamSaving) "Ukládám…" else "Uložit video",
+            color = SignBlue,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = canSave && options.watching,
+            onClick = actions.saveDashcamClip,
+        )
+        if (state.dashcamSavedCount > 0) {
+            Text(
+                "Uložená videa od zapnutí: ${state.dashcamSavedCount} (Filmy/RadarWatch)",
+                color = Muted,
+                fontSize = 13.sp,
             )
         }
     }

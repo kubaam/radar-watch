@@ -1,0 +1,271 @@
+package com.ambry.radarwatch.service
+
+import android.content.Context
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.util.Range
+import android.util.Size
+import android.view.OrientationEventListener
+import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.ambry.radarwatch.core.SignText
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+data class DashcamState(
+    val recording: Boolean = false,
+    val bufferSeconds: Int = 0,
+    val savedCount: Int = 0,
+    val saving: Boolean = false,
+)
+
+data class CameraJobs(val signs: Boolean = false, val dashcam: Boolean = false, val audio: Boolean = false)
+
+/** Shares the rear camera between sign reading and the dashcam. Call it on the main thread. */
+class RoadCamera(
+    private val context: Context,
+    private val owner: LifecycleOwner,
+    private val storage: DashcamStorage,
+    private val onSign: () -> Unit,
+    private val onDashcamState: (DashcamState) -> Unit,
+    /** Gets null when there was nothing to save or no space. */
+    private val onClipSaved: (String?) -> Unit,
+) {
+    private val analyzerExecutor = Executors.newSingleThreadExecutor()
+
+    /** Silently drops work after [release]; an unsaved clip is finished on the next ride. */
+    private val ioExecutor =
+        ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, LinkedBlockingQueue(), ThreadPoolExecutor.DiscardPolicy())
+    private val mainExecutor = ContextCompat.getMainExecutor(context)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val recognizer = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+
+    private var jobs = CameraJobs()
+    @Volatile private var bufferMinutes = 1
+    private var bound = false
+    private var analysis: ImageAnalysis? = null
+    private var encoder: DashcamEncoder? = null
+    private var recovered = false
+    private var saving = false
+    private var saveAgain = false
+    private var savedCount = 0
+    private var released = false
+    private var lastFrameMs = 0L
+
+    /** How far the phone is turned clockwise from upright. A mount may hold it either way. */
+    @Volatile private var turnedDegrees = 0
+    @Volatile private var sensorDegrees = 90
+    private val orientation = object : OrientationEventListener(context) {
+        override fun onOrientationChanged(degrees: Int) {
+            if (degrees == ORIENTATION_UNKNOWN) return
+            turnedDegrees = (degrees + 45) / 90 % 4 * 90
+            analysis?.targetRotation = surfaceRotation()
+        }
+    }
+
+    fun configure(wanted: CameraJobs, minutes: Int) {
+        if (released) return
+        bufferMinutes = minutes
+        if (wanted.dashcam && !recovered) {
+            recovered = true
+            ioExecutor.execute {
+                storage.deleteBrokenFiles()
+                if (storage.isPending()) export()
+            }
+        }
+        if (wanted == jobs && (bound || !(wanted.signs || wanted.dashcam))) return
+        jobs = wanted
+        val provider = ProcessCameraProvider.getInstance(context)
+        provider.addListener({ if (!released) bind(provider.get()) }, mainExecutor)
+    }
+
+    /** Saves the buffer together with the next few seconds. */
+    fun onIncident() {
+        ioExecutor.execute(storage::markPending)
+        mainHandler.postDelayed(::saveClip, AFTER_INCIDENT_MS)
+    }
+
+    fun saveClip() {
+        if (released) return
+        if (saving) {
+            saveAgain = true
+            return
+        }
+        saving = true
+        ioExecutor.execute(storage::markPending)
+        publish()
+        val finish = { ioExecutor.execute(::export) }
+        encoder?.roll(finish) ?: finish()
+    }
+
+    fun release() {
+        released = true
+        orientation.disable()
+        mainHandler.removeCallbacksAndMessages(null)
+        // Ends the encoder as well, through the result of its surface request.
+        if (bound) ProcessCameraProvider.getInstance(context).get().unbindAll()
+        analyzerExecutor.shutdown()
+        ioExecutor.shutdown()
+        if (recognizer.isInitialized()) recognizer.value.close()
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun bind(provider: ProcessCameraProvider) {
+        provider.unbindAll()
+        bound = false
+        analysis = null
+        if (!jobs.signs && !jobs.dashcam) {
+            orientation.disable()
+            publish()
+            return
+        }
+        orientation.enable()
+        val fullHd = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(
+            ResolutionStrategy(Size(1920, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+        ).build()
+        val reader = if (!jobs.signs) null else ImageAnalysis.Builder()
+            .setResolutionSelector(fullHd)
+            .setTargetRotation(surfaceRotation())
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build().also { it.setAnalyzer(analyzerExecutor, ::analyzeSign) }
+        val recorder = if (!jobs.dashcam) null else Preview.Builder()
+            .setResolutionSelector(fullHd)
+            .setTargetFrameRate(Range(DashcamEncoder.FPS, DashcamEncoder.FPS))
+            .also {
+                // Autofocus would lock on dirt and reflections on the windscreen, so focus on infinity.
+                Camera2Interop.Extender(it)
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                    .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+            }
+            .build().also { it.setSurfaceProvider(mainExecutor, ::startEncoder) }
+        try {
+            val camera = provider.bindToLifecycle(
+                owner, CameraSelector.DEFAULT_BACK_CAMERA, *listOfNotNull(reader, recorder).toTypedArray(),
+            )
+            sensorDegrees = camera.cameraInfo.sensorRotationDegrees
+            // The dashcam needs the full view.
+            if (!jobs.dashcam) {
+                val maxZoom = camera.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
+                camera.cameraControl.setZoomRatio(minOf(SIGN_ZOOM, maxZoom))
+            }
+            analysis = reader
+            bound = true
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "The camera does not support $jobs", e)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "The camera cannot be used now", e)
+        }
+        publish()
+    }
+
+    private fun startEncoder(request: SurfaceRequest) {
+        val created = try {
+            DashcamEncoder(
+                request.resolution, jobs.audio, storage.bufferDir,
+                rotation = { (sensorDegrees + turnedDegrees) % 360 },
+                onSegment = {
+                    ioExecutor.execute {
+                        // Everything may still be needed while a clip waits to be saved.
+                        if (!storage.isPending()) storage.prune(bufferMinutes)
+                        mainExecutor.execute(::publish)
+                    }
+                },
+                onError = { mainExecutor.execute { bound = false } }, // The next configure() starts again.
+            )
+        } catch (e: IOException) {
+            Log.e(TAG, "No video encoder", e)
+            null
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "The video encoder did not start", e)
+            null
+        }
+        if (created == null) {
+            request.willNotProvideSurface()
+            bound = false
+            return
+        }
+        Log.i(TAG, "Dashcam records ${request.resolution}, sound ${jobs.audio}")
+        encoder = created
+        publish()
+        request.provideSurface(created.surface, mainExecutor) {
+            created.stop()
+            if (encoder === created) encoder = null
+            publish()
+        }
+    }
+
+    /** Runs on [ioExecutor]. */
+    private fun export() {
+        val name = storage.exportClip(bufferMinutes)
+        storage.clearPending()
+        storage.prune(bufferMinutes)
+        onClipSaved(name)
+        mainExecutor.execute {
+            if (name != null) savedCount++
+            saving = false
+            publish()
+            if (saveAgain) {
+                saveAgain = false
+                saveClip()
+            }
+        }
+    }
+
+    private fun publish() {
+        if (released) return
+        val state = DashcamState(encoder != null, 0, savedCount, saving)
+        ioExecutor.execute { onDashcamState(state.copy(bufferSeconds = storage.bufferedSeconds())) }
+    }
+
+    private fun surfaceRotation(): Int = when (turnedDegrees) {
+        90 -> Surface.ROTATION_270
+        180 -> Surface.ROTATION_180
+        270 -> Surface.ROTATION_90
+        else -> Surface.ROTATION_0
+    }
+
+    @OptIn(ExperimentalGetImage::class)
+    private fun analyzeSign(frame: ImageProxy) {
+        val image = frame.image
+        val now = System.nanoTime() / 1_000_000
+        if (image == null || now - lastFrameMs < SIGN_FRAME_PERIOD_MS) {
+            frame.close()
+            return
+        }
+        lastFrameMs = now
+        recognizer.value.process(InputImage.fromMediaImage(image, frame.imageInfo.rotationDegrees))
+            .addOnSuccessListener { if (SignText.isEnforcementSign(it.text)) onSign() }
+            .addOnFailureListener { Log.w(TAG, "Text recognition failed", it) }
+            .addOnCompleteListener { frame.close() }
+    }
+
+    private companion object {
+        const val TAG = "RadarWatch"
+        const val SIGN_FRAME_PERIOD_MS = 300L
+        const val SIGN_ZOOM = 2f
+        const val AFTER_INCIDENT_MS = 15_000L
+    }
+}

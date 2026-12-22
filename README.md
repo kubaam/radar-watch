@@ -49,6 +49,22 @@ Přepínač „Využít root“:
 
 Pokud se Magisk nezeptá, povolte aplikaci ručně v záložce Superuser. Vypnutí přepínače skript i výjimku odstraní.
 
+## Dashcam
+
+Volitelná, výchozí stav vypnuto. Po zapnutí se o nic nestaráte:
+
+- Nahrávání začne s jízdou a skončí po zaparkování. V telefonu zůstávají jen poslední 1, 3 nebo 5 minut.
+- Náraz (akcelerometr) nebo prudké brzdění (GPS) uloží buffer i dalších 15 sekund. Když telefon mezitím spadne, uloží se video při další jízdě.
+- Kdykoli jde video uložit tlačítkem v aplikaci nebo v oznámení.
+- Obraz je 1080p, 30 snímků za sekundu, H.264 z hardwarového enkodéru. Zvuk je volitelný.
+- Video leží v `Filmy/RadarWatch`. Od Androidu 11 je vedle něj soubor `.srt` s časem, rychlostí a polohou, přehrávač ho ukáže jako titulky.
+- Obraz se otočí podle toho, jak telefon drží v držáku. Ostření je pevně na dálku, aby kamera neostřila na nečistoty na skle.
+- Při přehřátí nebo když zbývá méně než 1,5 GB místa se nahrávání zastaví a aplikace to oznámí. Uložená videa sama nemaže.
+
+Buffer tvoří 10sekundové soubory dělené na klíčovém snímku, takže mezi nimi nechybí obraz a při pádu telefonu se ztratí nejvýš posledních 10 sekund. Citlivost na náraz není vyzkoušená na skutečné nehodě. Čtení cedulí běží zároveň, ale bez dvojnásobného přiblížení, takže cedule přečte až zblízka.
+
+Bez rootu Android po restartu telefonu nepustí ke kameře aplikaci, kterou nikdo neotevřel. Radar Watch na to upozorní.
+
 ## Data
 
 | Zdroj | Licence | Obnova |

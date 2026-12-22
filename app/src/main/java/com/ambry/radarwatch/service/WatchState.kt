@@ -22,6 +22,10 @@ data class WatchState(
     /** Bumped whenever the event log changes. */
     val eventVersion: Int = 0,
     val legalWarning: String? = null,
+    val dashcamRecording: Boolean = false,
+    val dashcamBufferSeconds: Int = 0,
+    val dashcamSavedCount: Int = 0,
+    val dashcamSaving: Boolean = false,
 ) {
     companion object {
         /** Shared between the service and the UI, which live in the same process. */

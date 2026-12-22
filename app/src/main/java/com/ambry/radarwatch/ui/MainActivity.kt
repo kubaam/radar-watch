@@ -1,6 +1,7 @@
 package com.ambry.radarwatch.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,11 +17,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.service.RootOps
 import com.ambry.radarwatch.service.WatchService
+import com.ambry.radarwatch.service.WatchState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,16 +33,35 @@ data class Options(
     val voice: Boolean,
     val radio: Boolean,
     val signs: Boolean,
+    val dashcam: Boolean,
+    val dashcamMinutes: Int,
+    val dashcamAudio: Boolean,
     val root: Boolean,
     val monitor: Boolean,
     val backgroundLocation: Boolean,
 )
 
 class MainActivity : ComponentActivity() {
+    private enum class CameraTarget { SIGNS, DASHCAM }
+
     private lateinit var settings: Settings
-    private var options by mutableStateOf(Options(false, false, false, false, false, false, false))
+    private var options by mutableStateOf(
+        Options(
+            watching = false,
+            voice = false,
+            radio = false,
+            signs = false,
+            dashcam = false,
+            dashcamMinutes = DashcamBufferPolicy.DEFAULT_BUFFER_MINUTES,
+            dashcamAudio = false,
+            root = false,
+            monitor = false,
+            backgroundLocation = false,
+        ),
+    )
     private var message by mutableStateOf<String?>(null)
     private var rootBusy by mutableStateOf(false)
+    private var pendingCameraTarget: CameraTarget? = null
 
     private val watchPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
@@ -49,7 +72,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) setSigns(true) else message = "Čtení cedulí potřebuje přístup ke kameře."
+        val target = pendingCameraTarget
+        pendingCameraTarget = null
+        if (allowed) {
+            when (target) {
+                CameraTarget.SIGNS -> setSigns(true)
+                CameraTarget.DASHCAM -> setDashcam(true)
+                null -> Unit
+            }
+        } else {
+            message = when (target) {
+                CameraTarget.DASHCAM -> "Palubní kamera potřebuje přístup ke kameře."
+                else -> "Čtení cedulí potřebuje přístup ke kameře."
+            }
+        }
+    }
+
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) setDashcamAudio(true) else message = "Nahrávání zvuku potřebuje přístup k mikrofonu."
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,6 +109,14 @@ class MainActivity : ComponentActivity() {
                     setVoice = { settings.voice = it; refresh() },
                     setRadio = { settings.radio = it; refresh(); reapply() },
                     setSigns = ::setSigns,
+                    setDashcam = ::setDashcam,
+                    setDashcamAudio = ::setDashcamAudio,
+                    setDashcamMinutes = {
+                        settings.dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(it)
+                        refresh()
+                        reapply()
+                    },
+                    saveDashcamClip = { WatchService.start(this, WatchService.ACTION_SAVE_DASHCAM) },
                     setRoot = ::setRoot,
                     setMonitor = { settings.monitor = it; refresh(); reapply() },
                     switchLocationOn = ::switchLocationOn,
@@ -89,8 +137,16 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         options = Options(
-            settings.watching, settings.voice, settings.radio, settings.signs, settings.root, settings.monitor,
-            Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+            watching = settings.watching,
+            voice = settings.voice,
+            radio = settings.radio,
+            signs = settings.signs,
+            dashcam = settings.dashcam,
+            dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(settings.dashcamMinutes),
+            dashcamAudio = settings.dashcamAudio,
+            root = settings.root,
+            monitor = settings.monitor,
+            backgroundLocation = Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
         )
     }
 
@@ -124,10 +180,34 @@ class MainActivity : ComponentActivity() {
     private fun setSigns(on: Boolean) {
         message = null
         if (on && !granted(Manifest.permission.CAMERA)) {
+            pendingCameraTarget = CameraTarget.SIGNS
             cameraPermission.launch(Manifest.permission.CAMERA)
             return
         }
         settings.signs = on
+        refresh()
+        reapply()
+    }
+
+    private fun setDashcam(on: Boolean) {
+        message = null
+        if (on && !granted(Manifest.permission.CAMERA)) {
+            pendingCameraTarget = CameraTarget.DASHCAM
+            cameraPermission.launch(Manifest.permission.CAMERA)
+            return
+        }
+        settings.dashcam = on
+        refresh()
+        reapply()
+    }
+
+    private fun setDashcamAudio(on: Boolean) {
+        message = null
+        if (on && !granted(Manifest.permission.RECORD_AUDIO)) {
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        settings.dashcamAudio = on
         refresh()
         reapply()
     }

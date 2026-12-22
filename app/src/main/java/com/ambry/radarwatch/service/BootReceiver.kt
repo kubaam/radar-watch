@@ -13,7 +13,7 @@ class BootReceiver : BroadcastReceiver() {
         val updated = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
         val settings = Settings(context)
         // With root the watchdog starts the service instead: only that way may it use the camera.
-        if (settings.watching && !(settings.root && settings.signs)) WatchService.start(context)
+        if (settings.watching && !(settings.root && (settings.signs || settings.dashcam))) WatchService.start(context)
         if (updated && settings.root) {
             val pending = goAsync()
             thread {
