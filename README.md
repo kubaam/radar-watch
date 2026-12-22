@@ -20,10 +20,26 @@ Android aplikace, která běží pořád na pozadí a za jízdy česky hlásí r
 
 | Podmínky | Průjezdů | Zmeškaných |
 |---|---|---|
-| Funkční GPS (běžná jízda, jiný šum, rychlost ×1,4, dvojnásobná chyba polohy) | 45 001 | 0 |
-| Náhodné 8s výpadky GPS | 11 234 | 7 (0,06 %) |
+| Funkční GPS (běžná jízda, jiný šum, rychlost ×1,4, dvojnásobná chyba polohy) | 45 006 | 0 |
+| Náhodné 8s výpadky GPS | 11 237 | 7 (0,06 %) |
 
 Čísla platí jen pro místa **v databázi**. Ta úplná není: z 21 měřených míst, která zveřejňuje město Most, jich OpenStreetMap a MapAtlas znaly tři. V nejistotě aplikace raději varuje, takže asi každé páté hlášení patří radaru na vedlejší silnici.
+
+## Limit silnice
+
+Když před vámi není radar, ukazuje velká značka limit silnice, po které jedete. Volitelně se ozve „zpomalte“, když jste 5 sekund nad limitem o víc než 5, 10 nebo 20 km/h. Výchozí stav je bez zvuku.
+
+Limity jsou v telefonu (`limits_cz.bin`, 11 MB), poloha se kvůli nim nikam neposílá. Platí jen pro ČR a obnovují se s novou verzí aplikace. Kde limit v OpenStreetMap chybí, značka se neukáže:
+
+| Silnice | Délka se známým limitem |
+|---|---|
+| Dálnice | 99 % |
+| Silnice pro motorová vozidla, I. třída | 98 %, 84 % |
+| II. třída | 55 % |
+| III. třída | 28 % |
+| Ulice v obcích | 19 % |
+
+`MissRateTest` porovnává ukázaný limit s mapou na stejných trasách jako u radarů, s chybou GPS: ze silnic se známým limitem je 0,13 % vteřin špatně a 0,4 % prázdných, bez posledních metrů kolem změny limitu. Test měří shodu s mapou, ne se značkami u silnice. Dočasné značky, proměnné tabule a limity podle počasí nebo hodiny aplikace nezná.
 
 ## Úsekové měření
 
@@ -98,6 +114,8 @@ Bez rootu Android po restartu telefonu nepustí ke kameře aplikaci, kterou nikd
 | [OpenStreetMap](https://www.openstreetmap.org/copyright), výtah z [Geofabrik](https://download.geofabrik.de/) | ODbL | Týdně workflow [data.yml](.github/workflows/data.yml), v zahraničí a při výpadku Overpass API |
 | [MapAtlas Camera Index](https://mapatlas.eu/camera-index) | CC BY 4.0 | Týdně, při cestě do ciziny i soubor dané země. Snímek je z května 2024 |
 | [Město Most](https://opendata.mesto-most.cz/) | CC0 | Týdně |
+
+Limity silnic vyrábí `tools/make_limits.py` ze stejného výtahu z Geofabriku, platí pro ně ODbL.
 
 Trasy pro test (`routes.txt.gz`) jsou odvozené z OpenStreetMap a platí pro ně ODbL.
 

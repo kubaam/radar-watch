@@ -28,6 +28,7 @@ import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
+import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.ui.MainActivity
@@ -295,6 +296,7 @@ class LinkService : Service() {
             "sound" -> settings.sound = SoundMode.valueOf(command.getString(VALUE))
             "screen" -> settings.screen = ScreenMode.valueOf(command.getString(VALUE))
             "warn" -> settings.warnMeters = command.getInt(VALUE).takeIf { it in AlertEngine.WARN_METERS } ?: 0
+            "speeding" -> settings.speedingMargin = command.getInt(VALUE).takeIf { it in SpeedingAlarm.MARGINS } ?: 0
             "minutes" -> settings.dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(command.getInt(VALUE))
             "radio" -> settings.radio = on
             "monitor" -> settings.monitor = on

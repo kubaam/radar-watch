@@ -85,6 +85,7 @@ import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.core.bearingDegrees
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.data.TileStore
@@ -129,6 +130,7 @@ class Actions(
     val update: () -> Unit,
     val setSound: (SoundMode) -> Unit,
     val setWarnMeters: (Int) -> Unit,
+    val setSpeedingMargin: (Int) -> Unit,
     val setScreen: (ScreenMode) -> Unit,
     val setRadio: (Boolean) -> Unit,
     val setSigns: (Boolean) -> Unit,
@@ -211,6 +213,13 @@ fun WatchScreen(
                     if (options.warnMeters == 0) "Podle rychlosti: v obci 350 m, na dálnici 900 m" else "Vždy ${options.warnMeters} m předem",
                     AlertEngine.WARN_METERS.map { it to if (it == 0) "Podle rychlosti" else "$it m" },
                     options.warnMeters, actions.setWarnMeters,
+                )
+                Choice(
+                    "Hlásit překročení limitu",
+                    if (options.speedingMargin == 0) "Limit silnice ukazuje jen obrazovka, pokud ho mapa zná"
+                    else "Ozve se po 5 sekundách nad limitem o víc než ${options.speedingMargin} km/h",
+                    SpeedingAlarm.MARGINS.map { it to if (it == 0) "Nikdy" else "+$it km/h" },
+                    options.speedingMargin, actions.setSpeedingMargin,
                 )
                 Choice(
                     "Zapnout obrazovku",
@@ -333,7 +342,7 @@ private fun DashcamSection(options: Options, state: WatchState, actions: Actions
 private fun SignBoard(state: WatchState) {
     val next = state.ahead.firstOrNull()
     val speed = state.fix?.speedKph?.roundToInt() ?: 0
-    val limit = state.sectionLimitKph ?: next?.camera?.limitKph
+    val limit = if (state.mode != Mode.DRIVING) null else state.sectionLimitKph ?: next?.camera?.limitKph ?: state.roadLimitKph
     val measured = state.sectionAverageKph?.roundToInt() ?: speed
     val speeding = limit != null && measured > limit + AlertEngine.TOLERANCE_KPH
     val shape = RoundedCornerShape(14.dp)

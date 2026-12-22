@@ -14,6 +14,8 @@ data class WatchState(
     val around: List<SpeedCamera> = emptyList(),
     val sectionAverageKph: Double? = null,
     val sectionLimitKph: Int? = null,
+    /** Limit of the road under the car, null when the map does not know it. */
+    val roadLimitKph: Int? = null,
     /** Location is switched off in the phone, so nothing can be watched. */
     val gpsOff: Boolean = false,
     val signCameraOn: Boolean = false,

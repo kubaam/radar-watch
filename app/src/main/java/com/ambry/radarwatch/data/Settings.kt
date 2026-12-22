@@ -6,6 +6,7 @@ import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
+import com.ambry.radarwatch.core.SpeedingAlarm
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -35,6 +36,9 @@ class Settings(context: Context) {
 
     /** One of [AlertEngine.WARN_METERS]. */
     var warnMeters by number(0)
+
+    /** One of [SpeedingAlarm.MARGINS]. */
+    var speedingMargin by number(0)
 
     /** Bluetooth address of the linked phone, empty without one. */
     var linkAddress by text("")

@@ -24,7 +24,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
-    androidResources { noCompress += "pcm" }
+    androidResources { noCompress += listOf("pcm", "bin") }
 }
 
 dependencies {

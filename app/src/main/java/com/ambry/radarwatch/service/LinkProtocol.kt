@@ -31,6 +31,7 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("ahead", JSONArray(state.ahead.map { it.camera.encode().put("m", it.distance) }))
     put("average", state.sectionAverageKph)
     put("sectionLimit", state.sectionLimitKph)
+    put("roadLimit", state.roadLimitKph)
     put("gpsOff", state.gpsOff)
     put("signCamera", state.signCameraOn)
     put("cameras", state.cameraCount)
@@ -51,6 +52,7 @@ private fun Options.encode() = JSONObject().apply {
     put("watching", watching)
     put("sound", sound.name)
     put("warn", warnMeters)
+    put("speeding", speedingMargin)
     put("screen", screen.name)
     put("radio", radio)
     put("signs", signs)
@@ -85,6 +87,7 @@ fun decodeSnapshot(line: String): Snapshot {
         around = json.optJSONArray("around")?.objects().orEmpty().map { it.camera() },
         sectionAverageKph = if (json.has("average")) json.getDouble("average") else null,
         sectionLimitKph = json.optionalInt("sectionLimit"),
+        roadLimitKph = json.optionalInt("roadLimit"),
         gpsOff = json.getBoolean("gpsOff"),
         signCameraOn = json.getBoolean("signCamera"),
         cameraCount = json.getInt("cameras"),
@@ -102,6 +105,7 @@ fun decodeSnapshot(line: String): Snapshot {
             watching = it.getBoolean("watching"),
             sound = SoundMode.valueOf(it.getString("sound")),
             warnMeters = it.getInt("warn"),
+            speedingMargin = it.getInt("speeding"),
             screen = ScreenMode.valueOf(it.getString("screen")),
             radio = it.getBoolean("radio"),
             signs = it.getBoolean("signs"),

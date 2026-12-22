@@ -48,9 +48,11 @@ import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.FixFilter
 import com.ambry.radarwatch.core.IncidentDetector
 import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.RoadLimits
 import com.ambry.radarwatch.core.SectionEvent
 import com.ambry.radarwatch.core.SectionTracker
 import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.mayCaptureWifi
@@ -58,6 +60,7 @@ import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.CameraUpdater
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.ui.MainActivity
+import java.nio.channels.FileChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -94,6 +97,9 @@ class WatchService : LifecycleService() {
     private val engine = AlertEngine()
     private val section = SectionTracker()
     private val incidents = IncidentDetector()
+    private lateinit var limits: RoadLimits
+    private val speeding = SpeedingAlarm()
+    private var roadLimit: Int? = null
     private var loaded: List<SpeedCamera> = emptyList()
     private var loadedAt: Pair<Double, Double>? = null
     private var lastFixAt = 0L
@@ -197,6 +203,10 @@ class WatchService : LifecycleService() {
             onHit = { maker, mac -> worker.post { onRadioHit(maker, mac) } },
             onUnsupported = { worker.post { settings.monitor = false; event("Čip Wi‑Fi neumí zachytávat veškerý provoz") } },
         )
+        limits = assets.openFd("limits_cz.bin").use { file ->
+            // Mapped straight from the APK, so only the pages around the car take up memory.
+            file.createInputStream().use { RoadLimits(it.channel.map(FileChannel.MapMode.READ_ONLY, file.startOffset, file.length)) }
+        }
         dashcamStorage = DashcamStorage(this)
         roadCamera = RoadCamera(
             context = this,
@@ -508,6 +518,8 @@ class WatchService : LifecycleService() {
         }
         reloadIfMoved(fix)
 
+        roadLimit = limits.onFix(fix)
+        val tooFast = speeding.onFix(fix, roadLimit, settings.speedingMargin)
         val change = section.onFix(fix, loaded)
         watchCameras(fix)
         when (change) {
@@ -523,6 +535,8 @@ class WatchService : LifecycleService() {
             }
             SectionEvent.AverageTooHigh -> announcer.say(R.raw.v_average_high, beeps = 2)
         }
+        // Inside a section the average is what counts and it has a warning of its own.
+        if (tooFast && section.averageKph == null) announcer.say(R.raw.v_slow_down, beeps = 3)
     }
 
     private fun watchCameras(fix: Fix) {
@@ -648,6 +662,7 @@ class WatchService : LifecycleService() {
                 mode = mode, fix = fix, ahead = ahead, around = around,
                 gpsOff = !gpsEnabled(),
                 sectionAverageKph = section.averageKph, sectionLimitKph = section.limitKph,
+                roadLimitKph = roadLimit,
             )
         }
         val status = statusText() to WatchState.flow.value.dashcamRecording

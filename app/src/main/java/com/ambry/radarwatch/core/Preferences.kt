@@ -11,6 +11,8 @@ data class Options(
     val sound: SoundMode = SoundMode.VOICE,
     /** 0 means by speed. */
     val warnMeters: Int = 0,
+    /** One of [SpeedingAlarm.MARGINS]. */
+    val speedingMargin: Int = 0,
     val screen: ScreenMode = ScreenMode.MANUAL,
     val radio: Boolean = false,
     val signs: Boolean = false,
