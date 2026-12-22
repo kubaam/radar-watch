@@ -1,0 +1,100 @@
+package com.ambry.radarwatch.service
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.ambry.radarwatch.core.RadioSignatures
+import java.io.IOException
+
+/** Listens for Wi-Fi and Bluetooth LE transmitters of enforcement equipment while driving. */
+@SuppressLint("MissingPermission") // The service starts this only after checking the permissions.
+class RadioScanner(private val context: Context, private val onHit: (maker: String, mac: String) -> Unit) {
+    private val wifi = context.getSystemService(WifiManager::class.java)
+    private val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val handler = Handler(Looper.getMainLooper())
+    private var running = false
+    private var rootScanner: Process? = null
+
+    private val bleCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            check(result.device.address, result.scanRecord?.deviceName)
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            Log.w(TAG, "Bluetooth scan failed: $errorCode")
+        }
+    }
+
+    private val wifiReceiver = object : BroadcastReceiver() {
+        @Suppress("DEPRECATION") // ScanResult.SSID is the only name available below API 33.
+        override fun onReceive(context: Context, intent: Intent) {
+            wifi.scanResults.forEach { check(it.BSSID ?: return@forEach, it.SSID) }
+        }
+    }
+
+    private val wifiTick = object : Runnable {
+        @Suppress("DEPRECATION") // No replacement exists; Android just limits how often it works.
+        override fun run() {
+            if (!scanAsRoot()) wifi.startScan()
+            handler.postDelayed(this, WIFI_PERIOD_MS)
+        }
+    }
+
+    fun start(asRoot: Boolean) {
+        if (running) return
+        running = true
+        if (asRoot) rootScanner = RootOps.openWifiScanner()
+        ContextCompat.registerReceiver(
+            context, wifiReceiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        handler.post(wifiTick)
+        if (bluetooth?.isEnabled == true) {
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
+            bluetooth.bluetoothLeScanner?.startScan(null, settings, bleCallback)
+        }
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        handler.removeCallbacks(wifiTick)
+        rootScanner?.destroy()
+        rootScanner = null
+        context.unregisterReceiver(wifiReceiver)
+        if (bluetooth?.isEnabled == true) bluetooth.bluetoothLeScanner?.stopScan(bleCallback)
+    }
+
+    private fun scanAsRoot(): Boolean {
+        val shell = rootScanner ?: return false
+        return try {
+            shell.outputStream.write('\n'.code)
+            shell.outputStream.flush()
+            true
+        } catch (e: IOException) {
+            Log.w(TAG, "Root Wi-Fi scanner ended: ${e.message}")
+            rootScanner = null
+            false
+        }
+    }
+
+    private fun check(mac: String, name: String?) {
+        RadioSignatures.match(mac, name)?.let { onHit(it, mac) }
+    }
+
+    private companion object {
+        const val TAG = "RadarWatch"
+        const val WIFI_PERIOD_MS = 10_000L
+    }
+}

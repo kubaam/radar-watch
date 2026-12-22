@@ -1,0 +1,84 @@
+package com.ambry.radarwatch.core
+
+import kotlin.math.PI
+import kotlin.math.sin
+
+data class CameraAhead(val camera: SpeedCamera, val distance: Double)
+
+data class CameraAlert(val camera: SpeedCamera, val distance: Double, val stage: Stage, val speeding: Boolean) {
+    enum class Stage { FAR, NEAR }
+}
+
+/** Decides which cameras lie ahead of the car and when to warn about them. */
+class AlertEngine {
+    private class Warned(val camera: SpeedCamera, var stage: CameraAlert.Stage, var lastSeenMs: Long)
+
+    private val warned = mutableListOf<Warned>()
+
+    fun ahead(fix: Fix, cameras: Collection<SpeedCamera>): List<CameraAhead> {
+        val heading = fix.bearing ?: return emptyList()
+        return cameras.mapNotNull { camera ->
+            val distance = distanceMeters(fix.lat, fix.lon, camera.lat, camera.lon)
+            if (distance > AHEAD_METERS || !isAhead(fix, heading, camera, distance)) null
+            else CameraAhead(camera, distance)
+        }.sortedBy { it.distance }
+    }
+
+    /**
+     * At most one alert per fix: the closest camera that has something new to say.
+     * [inSection] silences section gantries, because the driver already hears about that section.
+     */
+    fun onFix(fix: Fix, ahead: List<CameraAhead>, inSection: Boolean = false): CameraAlert? {
+        warned.removeAll {
+            fix.timeMs - it.lastSeenMs > FORGET_MS ||
+                distanceMeters(fix.lat, fix.lon, it.camera.lat, it.camera.lon) > FORGET_METERS
+        }
+        if (fix.speedKph < MIN_SPEED_KPH) return null
+        val lead = leadMeters(fix.speedMps)
+        val near = nearMeters(fix.speedMps)
+        for ((camera, distance) in ahead) {
+            if (distance > lead) break
+            if (inSection && camera.kind == CameraKind.SECTION) continue
+            val speeding = camera.limitKph != null && fix.speedKph > camera.limitKph + TOLERANCE_KPH
+            val stage = if (distance <= near) CameraAlert.Stage.NEAR else CameraAlert.Stage.FAR
+            // The same device often comes from two databases a few metres apart: treat it as one.
+            val previous = warned.find {
+                distanceMeters(it.camera.lat, it.camera.lon, camera.lat, camera.lon) < SAME_PLACE_METERS
+            }
+            if (previous == null) {
+                warned += Warned(camera, stage, fix.timeMs)
+                return CameraAlert(camera, distance, stage, speeding)
+            }
+            previous.lastSeenMs = fix.timeMs
+            if (stage == CameraAlert.Stage.NEAR && previous.stage == CameraAlert.Stage.FAR) {
+                previous.stage = stage
+                if (speeding || camera.limitKph == null) return CameraAlert(camera, distance, stage, speeding)
+            }
+        }
+        return null
+    }
+
+    private fun isAhead(fix: Fix, heading: Double, camera: SpeedCamera, distance: Double): Boolean {
+        if (!camera.measures(heading)) return false
+        val offAxis = angleBetween(heading, bearingDegrees(fix.lat, fix.lon, camera.lat, camera.lon))
+        if (offAxis >= 90) return false
+        // Roads bend, so accept a wide cone far away and a road-width corridor close by.
+        return offAxis <= CONE_DEGREES || distance * sin(offAxis * PI / 180) < CORRIDOR_METERS
+    }
+
+    companion object {
+        const val AHEAD_METERS = 2_000.0
+        const val TOLERANCE_KPH = 3
+        private const val MIN_SPEED_KPH = 15.0
+        private const val CONE_DEGREES = 25.0
+        private const val CORRIDOR_METERS = 40.0
+        private const val SAME_PLACE_METERS = 120.0
+        private const val FORGET_METERS = 2_500.0
+        private const val FORGET_MS = 10 * 60_000L
+
+        /** 25 seconds of travel: 350 m at 50 km/h, 900 m at 130 km/h. */
+        fun leadMeters(speedMps: Double): Double = (speedMps * 25).coerceIn(300.0, 1_100.0)
+
+        fun nearMeters(speedMps: Double): Double = (speedMps * 9).coerceIn(100.0, 350.0)
+    }
+}

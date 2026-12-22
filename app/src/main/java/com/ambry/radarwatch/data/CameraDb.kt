@@ -1,0 +1,149 @@
+package com.ambry.radarwatch.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.ambry.radarwatch.core.CameraKind
+import com.ambry.radarwatch.core.GeoBox
+import com.ambry.radarwatch.core.GeoPoint
+import com.ambry.radarwatch.core.METERS_PER_DEGREE
+import com.ambry.radarwatch.core.SpeedCamera
+import kotlin.math.PI
+import kotlin.math.cos
+
+/** Kept in storage that is readable before the first unlock, therefore it must not record where the user was. */
+class CameraDb private constructor(context: Context) : SQLiteOpenHelper(context, "cameras.db", null, 1) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE camera(
+                source TEXT NOT NULL, ref TEXT NOT NULL, region TEXT NOT NULL, kind TEXT NOT NULL,
+                lat REAL NOT NULL, lon REAL NOT NULL, limit_kph INTEGER, travel_deg INTEGER,
+                either_way INTEGER NOT NULL, end_lat REAL, end_lon REAL,
+                PRIMARY KEY(source, ref))""",
+        )
+        db.execSQL("CREATE INDEX camera_position ON camera(lat, lon)")
+        db.execSQL("CREATE TABLE hidden(id TEXT PRIMARY KEY)")
+        db.execSQL("CREATE TABLE region(name TEXT PRIMARY KEY, updated_ms INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE event(time_ms INTEGER NOT NULL, text TEXT NOT NULL)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    /**
+     * Replaces everything previously loaded for [region] so that removed cameras disappear.
+     * With [box], it also clears what other regions of the same [source] hold inside that area.
+     */
+    fun replaceRegion(region: String, cameras: List<SpeedCamera>, updatedMs: Long, source: String? = null, box: GeoBox? = null) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("camera", "region=?", arrayOf(region))
+            if (source != null && box != null) {
+                db.execSQL(
+                    "DELETE FROM camera WHERE source=? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+                    arrayOf<Any>(source, box.south, box.north, box.west, box.east),
+                )
+            }
+            cameras.forEach { insert(db, region, it) }
+            db.insertWithOnConflict(
+                "region", null,
+                ContentValues().apply { put("name", region); put("updated_ms", updatedMs) },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun addReport(camera: SpeedCamera) = insert(writableDatabase, camera.source, camera)
+
+    /** The user's own reports are deleted; database cameras are hidden so an update cannot bring them back. */
+    fun hide(camera: SpeedCamera) {
+        if (camera.kind == CameraKind.REPORTED) {
+            writableDatabase.delete("camera", "source=? AND ref=?", arrayOf(camera.source, camera.ref))
+        } else {
+            writableDatabase.insertWithOnConflict(
+                "hidden", null, ContentValues().apply { put("id", camera.id) }, SQLiteDatabase.CONFLICT_IGNORE,
+            )
+        }
+    }
+
+    fun near(lat: Double, lon: Double, radiusMeters: Double): List<SpeedCamera> {
+        val dLat = radiusMeters / METERS_PER_DEGREE
+        val dLon = dLat / cos(lat * PI / 180).coerceAtLeast(0.01)
+        return readableDatabase.rawQuery(
+            """SELECT source, ref, kind, lat, lon, limit_kph, travel_deg, either_way, end_lat, end_lon FROM camera
+               WHERE lat BETWEEN CAST(? AS REAL) AND CAST(? AS REAL)
+                 AND lon BETWEEN CAST(? AS REAL) AND CAST(? AS REAL)
+                 AND source || ':' || ref NOT IN (SELECT id FROM hidden)""",
+            arrayOf("${lat - dLat}", "${lat + dLat}", "${lon - dLon}", "${lon + dLon}"),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(
+                    SpeedCamera(
+                        cursor.getString(0), cursor.getString(1), CameraKind.valueOf(cursor.getString(2)),
+                        cursor.getDouble(3), cursor.getDouble(4),
+                        if (cursor.isNull(5)) null else cursor.getInt(5),
+                        if (cursor.isNull(6)) null else cursor.getInt(6),
+                        cursor.getInt(7) != 0,
+                        if (cursor.isNull(8)) null else GeoPoint(cursor.getDouble(8), cursor.getDouble(9)),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun count(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM camera", null).use {
+        it.moveToFirst()
+        it.getInt(0)
+    }
+
+    fun regionUpdates(): Map<String, Long> =
+        readableDatabase.rawQuery("SELECT name, updated_ms FROM region", null).use { cursor ->
+            buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getLong(1)) }
+        }
+
+    fun log(timeMs: Long, text: String) {
+        writableDatabase.insert(
+            "event", null,
+            ContentValues().apply { put("time_ms", timeMs); put("text", text) },
+        )
+        writableDatabase.execSQL("DELETE FROM event WHERE rowid <= (SELECT MAX(rowid) FROM event) - 1000")
+    }
+
+    fun recentEvents(limit: Int): List<Pair<Long, String>> =
+        readableDatabase.rawQuery("SELECT time_ms, text FROM event ORDER BY rowid DESC LIMIT $limit", null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getLong(0) to cursor.getString(1)) }
+        }
+
+    private fun insert(db: SQLiteDatabase, region: String, camera: SpeedCamera) {
+        db.insertWithOnConflict(
+            "camera", null,
+            ContentValues().apply {
+                put("source", camera.source)
+                put("ref", camera.ref)
+                put("region", region)
+                put("kind", camera.kind.name)
+                put("lat", camera.lat)
+                put("lon", camera.lon)
+                put("limit_kph", camera.limitKph)
+                put("travel_deg", camera.travelDeg)
+                put("either_way", camera.eitherWay)
+                put("end_lat", camera.end?.lat)
+                put("end_lon", camera.end?.lon)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    companion object {
+        @Volatile private var instance: CameraDb? = null
+
+        fun get(context: Context): CameraDb = instance ?: synchronized(this) {
+            instance ?: CameraDb(context.createDeviceProtectedStorageContext()).also { instance = it }
+        }
+    }
+}

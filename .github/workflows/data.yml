@@ -1,0 +1,36 @@
+name: Refresh camera data
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  openstreetmap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+      - name: Extract cameras from the Czech OpenStreetMap dump
+        run: |
+          curl -fsSL --retry 3 -A radar-watch -o cz.osm.pbf https://download.geofabrik.de/europe/czech-republic-latest.osm.pbf
+          osmium tags-filter cz.osm.pbf n/highway=speed_camera r/type=enforcement -o cams.osm
+          python tools/osm_to_json.py cams.osm new.json
+      - name: Refuse a suspicious shrink
+        run: |
+          old=$(jq '.elements | length' app/src/main/assets/osm_cz.json)
+          new=$(jq '.elements | length' new.json)
+          echo "$old -> $new elements"
+          test "$new" -ge $((old * 8 / 10))
+          mv new.json app/src/main/assets/osm_cz.json
+      - name: Commit when changed
+        run: |
+          git diff --quiet app/src/main/assets && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Refresh OpenStreetMap camera data"
+          git push

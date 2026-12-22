@@ -1,0 +1,30 @@
+package com.ambry.radarwatch.service
+
+import com.ambry.radarwatch.core.CameraAhead
+import com.ambry.radarwatch.core.Fix
+import com.ambry.radarwatch.core.SpeedCamera
+import kotlinx.coroutines.flow.MutableStateFlow
+
+enum class Mode { OFF, PARKED, DRIVING }
+
+data class WatchState(
+    val mode: Mode = Mode.OFF,
+    val fix: Fix? = null,
+    val ahead: List<CameraAhead> = emptyList(),
+    val around: List<SpeedCamera> = emptyList(),
+    val sectionAverageKph: Double? = null,
+    val sectionLimitKph: Int? = null,
+    /** Location is switched off in the phone, so nothing can be watched. */
+    val gpsOff: Boolean = false,
+    val signCameraOn: Boolean = false,
+    val cameraCount: Int = 0,
+    val updating: Boolean = false,
+    /** Bumped whenever the event log changes. */
+    val eventVersion: Int = 0,
+    val legalWarning: String? = null,
+) {
+    companion object {
+        /** Shared between the service and the UI, which live in the same process. */
+        val flow = MutableStateFlow(WatchState())
+    }
+}

@@ -1,0 +1,96 @@
+package com.ambry.radarwatch.service
+
+import android.content.Context
+import android.util.Log
+import com.ambry.radarwatch.R
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Optional extras for rooted phones. Every call blocks and is safe to make without root. */
+object RootOps {
+    private const val TAG = "RadarWatch"
+    private const val SCRIPT = "/data/adb/service.d/radar-watch.sh"
+    private const val STATE_DIR = "/data/adb/radar-watch"
+
+    /**
+     * Grants permissions, exempts the app from battery limits and installs a boot watchdog that
+     * revives the service when Android kills it.
+     */
+    fun enable(context: Context): Boolean {
+        val pkg = context.packageName
+        val watchdog = context.resources.openRawResource(R.raw.watchdog).bufferedReader().use { it.readText() }
+        val grants = PERMISSIONS.joinToString("\n") { "pm grant $pkg android.permission.$it" }
+        return run(
+            """
+            [ "$(id -u)" = 0 ] || exit 1
+            $grants
+            cmd deviceidle whitelist +$pkg
+            cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow
+            mkdir -p $STATE_DIR
+            """.trimIndent() + "\ncat > $SCRIPT <<'RADAR_WATCH_EOF'\n$watchdog\nRADAR_WATCH_EOF\n" +
+                """
+                chmod 700 $SCRIPT
+                touch $STATE_DIR/enabled
+                [ -f $STATE_DIR/pid ] && kill "$(cat $STATE_DIR/pid)" 2>/dev/null
+                setsid sh $SCRIPT </dev/null >/dev/null 2>&1 &
+                exit 0
+                """.trimIndent(),
+        )
+    }
+
+    /** Undoes [enable]; granted permissions stay, the user can revoke them in system settings. */
+    fun disable(context: Context): Boolean = run(
+        """
+        [ -f $STATE_DIR/pid ] && kill "$(cat $STATE_DIR/pid)" 2>/dev/null
+        cmd deviceidle whitelist -${context.packageName}
+        rm -rf $STATE_DIR $SCRIPT
+        exit 0
+        """.trimIndent(),
+    )
+
+    fun switchLocationOn(): Boolean = run("cmd location set-location-enabled true")
+
+    /** Tells the watchdog whether the user wants the service running. */
+    fun setWatched(watched: Boolean): Boolean = run(
+        "[ -d $STATE_DIR ] || exit 0\n" + if (watched) "touch $STATE_DIR/enabled" else "rm -f $STATE_DIR/enabled",
+    )
+
+    /**
+     * Root shell that scans Wi-Fi once for every line written to it. Android limits apps to four
+     * scans in two minutes, root is exempt. The shell ends by itself when the app dies.
+     */
+    fun openWifiScanner(): Process? = try {
+        ProcessBuilder("su", "-c", "while read -r _; do cmd wifi start-scan; done")
+            .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
+    } catch (e: IOException) {
+        Log.i(TAG, "No root: ${e.message}")
+        null
+    }
+
+    private fun run(script: String): Boolean {
+        val process = try {
+            ProcessBuilder("su").redirectErrorStream(true).start()
+        } catch (e: IOException) {
+            Log.i(TAG, "No root: ${e.message}")
+            return false
+        }
+        try {
+            process.outputStream.bufferedWriter().use { it.write(script + "\n") }
+            val output = process.inputStream.bufferedReader().readText().trim()
+            if (!process.waitFor(30, TimeUnit.SECONDS)) return false
+            if (output.isNotEmpty()) Log.i(TAG, "su: $output")
+            return process.exitValue() == 0
+        } catch (e: IOException) {
+            Log.w(TAG, "Root shell failed", e)
+            return false
+        } finally {
+            process.destroy()
+        }
+    }
+
+    private val PERMISSIONS = listOf(
+        "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION",
+        "POST_NOTIFICATIONS", "BLUETOOTH_SCAN", "CAMERA",
+    )
+}

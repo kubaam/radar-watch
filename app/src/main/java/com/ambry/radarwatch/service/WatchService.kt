@@ -1,0 +1,554 @@
+package com.ambry.radarwatch.service
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.hardware.TriggerEvent
+import android.hardware.TriggerEventListener
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.UserManager
+import android.telephony.TelephonyManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.ambry.radarwatch.R
+import com.ambry.radarwatch.core.AlertEngine
+import com.ambry.radarwatch.core.CameraAhead
+import com.ambry.radarwatch.core.CameraAlert
+import com.ambry.radarwatch.core.CameraKind
+import com.ambry.radarwatch.core.Fix
+import com.ambry.radarwatch.core.FixFilter
+import com.ambry.radarwatch.core.SectionEvent
+import com.ambry.radarwatch.core.SectionTracker
+import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.distanceMeters
+import com.ambry.radarwatch.data.CameraDb
+import com.ambry.radarwatch.data.CameraUpdater
+import com.ambry.radarwatch.data.Settings
+import com.ambry.radarwatch.ui.MainActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+/**
+ * The always-on part. While parked it only waits for the hardware motion sensor; once the car
+ * moves it reads GPS every second and runs all detectors.
+ */
+class WatchService : LifecycleService() {
+    private lateinit var settings: Settings
+    private lateinit var db: CameraDb
+    private lateinit var updater: CameraUpdater
+    private lateinit var announcer: Announcer
+    private lateinit var radio: RadioScanner
+    private lateinit var signs: SignCamera
+    private lateinit var locations: LocationManager
+    private lateinit var sensors: SensorManager
+    private lateinit var wakeLock: PowerManager.WakeLock
+
+    private val thread = HandlerThread("watch").apply { start() }
+    private val worker = Handler(thread.looper)
+
+    // Touched only on the worker thread.
+    private val filter = FixFilter()
+    private val engine = AlertEngine()
+    private val section = SectionTracker()
+    private var loaded: List<SpeedCamera> = emptyList()
+    private var loadedAt: Pair<Double, Double>? = null
+    private var lastFixAt = 0L
+    private var lastMovementAt = 0L
+    private var gpsLostSaid = true
+    private var lastSignAt = -SIGN_COOLDOWN_MS
+    private var shownStatus = ""
+    private val radioHits = HashMap<String, Long>()
+
+    @Volatile private var mode = Mode.OFF
+    @Volatile private var lastFix: Fix? = null
+    @Volatile private var cameraTypeGranted = false
+    private val updateLock = Mutex()
+
+    private val gpsListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) = onLocation(location)
+        override fun onProviderEnabled(provider: String) {
+            if (mode == Mode.DRIVING) enterDriving("poloha zapnuta") else publish()
+        }
+
+        override fun onProviderDisabled(provider: String) {
+            event("Poloha je v telefonu vypnutá")
+            publish()
+        }
+
+        @Deprecated("Android below API 29 still calls it")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    }
+
+    /** Free ride on positions that other apps request while we are parked. */
+    private val passiveListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            if (mode == Mode.PARKED && location.hasSpeed() && location.speed >= MOVING_MPS) enterDriving("cizí poloha")
+        }
+
+        override fun onProviderEnabled(provider: String) = Unit
+        override fun onProviderDisabled(provider: String) = Unit
+
+        @Deprecated("Android below API 29 still calls it")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    }
+
+    private val motionListener = object : TriggerEventListener() {
+        override fun onTrigger(event: TriggerEvent) {
+            worker.post { if (mode == Mode.PARKED) enterDriving("pohybový senzor") }
+        }
+    }
+
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            worker.post { if (mode == Mode.PARKED) enterDriving("připojeno napájení") }
+        }
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            onTick()
+            worker.postDelayed(this, TICK_MS)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        settings = Settings(this)
+        db = CameraDb.get(this)
+        updater = CameraUpdater(this)
+        announcer = Announcer(this)
+        radio = RadioScanner(this) { maker, mac -> worker.post { onRadioHit(maker, mac) } }
+        signs = SignCamera(this, this) { worker.post(::onSign) }
+        locations = getSystemService(LocationManager::class.java)
+        sensors = getSystemService(SensorManager::class.java)
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RadarWatch:driving").apply { setReferenceCounted(false) }
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_STATUS, "Stav hlídání", NotificationManager.IMPORTANCE_LOW),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ALERT, "Výstrahy", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null) // The announcer speaks instead.
+            },
+        )
+        ContextCompat.registerReceiver(
+            this, powerReceiver, IntentFilter(Intent.ACTION_POWER_CONNECTED), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        // Android demands startForeground() even from a service that stops right away.
+        if (!goForeground() || !settings.watching) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent?.action) {
+            ACTION_STOP -> {
+                settings.watching = false
+                if (settings.root) Thread { RootOps.setWatched(false) }.start()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_REPORT -> worker.post(::report)
+            ACTION_HIDE -> intent.getStringExtra(EXTRA_CAMERA)?.let { id -> worker.post { hide(id) } }
+            ACTION_UPDATE -> lifecycleScope.launch { update(force = true) }
+        }
+        worker.post { if (mode == Mode.OFF) begin() else applyDetectors() }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(powerReceiver)
+        worker.removeCallbacksAndMessages(null)
+        locations.removeUpdates(gpsListener)
+        locations.removeUpdates(passiveListener)
+        motionSensor()?.let { sensors.cancelTriggerSensor(motionListener, it) }
+        radio.stop()
+        signs.release()
+        announcer.release()
+        wakeLock.release()
+        thread.quitSafely()
+        WatchState.flow.update { WatchState(eventVersion = it.eventVersion + 1, cameraCount = it.cameraCount) }
+        super.onDestroy()
+    }
+
+    /** The camera type is only allowed when started from the UI or by root, so fall back without it. */
+    private fun goForeground(): Boolean {
+        val notification = statusNotification()
+        @SuppressLint("InlinedApi") // ServiceCompat ignores the type on older versions.
+        val location = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        if (settings.signs && granted(Manifest.permission.CAMERA)) {
+            try {
+                val type = if (Build.VERSION.SDK_INT >= 30) location or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else location
+                ServiceCompat.startForeground(this, ID_STATUS, notification, type)
+                cameraTypeGranted = true
+                return true
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Sign camera not allowed from the background: ${e.message}")
+            }
+        }
+        cameraTypeGranted = false
+        return try {
+            ServiceCompat.startForeground(this, ID_STATUS, notification, location)
+            true
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Location permission missing", e)
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission") // goForeground() has already failed without the location permission.
+    private fun begin() {
+        updater.seedIfEmpty()
+        event("Hlídání zapnuto")
+        locations.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 5_000, 0f, passiveListener, thread.looper)
+        enterDriving("start")
+        worker.postDelayed(tick, TICK_MS)
+        lifecycleScope.launch {
+            while (true) {
+                update(force = false)
+                delay(UPDATE_CHECK_MS)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun enterDriving(reason: String) {
+        mode = Mode.DRIVING
+        val now = SystemClock.elapsedRealtime()
+        // A false alarm (walking, plugging in at home) must end sooner than a stop at traffic lights.
+        lastMovementAt = now - PARK_AFTER_MS + TRIAL_MS
+        lastFixAt = now
+        gpsLostSaid = true
+        wakeLock.acquire(WAKELOCK_MS)
+        locations.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000, 0f, gpsListener, thread.looper)
+        Log.i(TAG, "Driving mode: $reason")
+        applyDetectors()
+        publish()
+    }
+
+    private fun enterParked() {
+        val sensor = motionSensor() ?: return // Without the sensor nothing could wake us, so keep GPS on.
+        mode = Mode.PARKED
+        lastFix = null
+        locations.removeUpdates(gpsListener)
+        sensors.requestTriggerSensor(motionListener, sensor)
+        wakeLock.release()
+        Log.i(TAG, "Parked mode")
+        applyDetectors()
+        publish()
+    }
+
+    private fun motionSensor(): Sensor? = sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
+
+    private fun onTick() {
+        if (mode != Mode.DRIVING) return
+        val now = SystemClock.elapsedRealtime()
+        wakeLock.acquire(WAKELOCK_MS)
+        // Stay in this mode while location is off: its listener reports when it comes back.
+        if (WatchState.flow.value.gpsOff) return publish()
+        if (now - lastMovementAt > PARK_AFTER_MS) {
+            enterParked()
+            return
+        }
+        if (!gpsLostSaid && now - lastFixAt > GPS_LOST_MS) {
+            gpsLostSaid = true
+            event("Ztracen signál GPS")
+            if (settings.voice) announcer.say(R.raw.v_gps_lost)
+        }
+        applyDetectors()
+    }
+
+    /** Starts or stops the camera and radio detectors to match mode, settings and temperature. */
+    private fun applyDetectors() {
+        val driving = mode == Mode.DRIVING
+        val hot = Build.VERSION.SDK_INT >= 29 &&
+            getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+        // Text recognition is not available before the first unlock after a reboot.
+        val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
+        val signsOn = driving && settings.signs && cameraTypeGranted && unlocked && !hot
+        val radioOn = driving && settings.radio && (Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_SCAN))
+        ContextCompat.getMainExecutor(this).execute {
+            if (mode == Mode.OFF) return@execute
+            if (signsOn) signs.start() else signs.stop()
+            if (radioOn) radio.start(asRoot = settings.root) else radio.stop()
+        }
+        WatchState.flow.update { it.copy(signCameraOn = signsOn) }
+    }
+
+    private fun onLocation(location: Location) {
+        if (mode != Mode.DRIVING) return
+        val fix = filter.accept(
+            location.latitude, location.longitude, location.elapsedRealtimeNanos / 1_000_000,
+            if (location.hasAccuracy()) location.accuracy.toDouble() else 0.0,
+            if (location.hasSpeed()) location.speed.toDouble() else null,
+            if (location.hasBearing()) location.bearing.toDouble() else null,
+        ) ?: return
+        val now = SystemClock.elapsedRealtime()
+        lastFix = fix
+        lastFixAt = now
+        if (fix.speedMps >= MOVING_MPS) {
+            lastMovementAt = now
+            gpsLostSaid = false
+        }
+        reloadIfMoved(fix)
+
+        val ahead = engine.ahead(fix, loaded)
+        val change = section.onFix(fix, loaded)
+        engine.onFix(fix, ahead, inSection = section.averageKph != null)?.let(::alert)
+        when (change) {
+            null -> Unit
+            SectionEvent.Started -> {
+                event("Začátek úsekového měření")
+                if (settings.voice) announcer.say(R.raw.v_section_start)
+            }
+            is SectionEvent.Ended -> {
+                val limit = change.limitKph?.let { " (limit $it)" }.orEmpty()
+                event("Konec úseku, průměr ${change.averageKph.roundToInt()} km/h$limit")
+                if (settings.voice) announcer.say(R.raw.v_section_end)
+            }
+            SectionEvent.AverageTooHigh -> if (settings.voice) announcer.say(R.raw.v_average_high, beeps = 2)
+        }
+        publish(ahead)
+    }
+
+    private fun reloadIfMoved(fix: Fix) {
+        val center = loadedAt
+        if (center != null && distanceMeters(center.first, center.second, fix.lat, fix.lon) < RELOAD_METERS) return
+        loaded = db.near(fix.lat, fix.lon, LOAD_METERS)
+        loadedAt = fix.lat to fix.lon
+    }
+
+    private fun alert(alert: CameraAlert) {
+        val camera = alert.camera
+        val meters = (alert.distance / 10).roundToInt() * 10
+        val text = "${camera.kind.label()} za $meters m" + camera.limitKph?.let { ", limit $it" }.orEmpty()
+        event(text)
+        if (settings.voice) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding)
+        val hide = PendingIntent.getService(
+            this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        notifyAlert(text, NotificationCompat.Action(0, "Není tu", hide))
+    }
+
+    private fun onRadioHit(maker: String, mac: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (mode != Mode.DRIVING || now - (radioHits[mac] ?: -RADIO_COOLDOWN_MS) < RADIO_COOLDOWN_MS) return
+        radioHits[mac] = now
+        event("Vysílač $maker v dosahu ($mac)")
+        if (settings.voice) announcer.say(R.raw.v_radio, beeps = 1)
+        notifyAlert("V dosahu vysílá technika $maker", null)
+    }
+
+    private fun onSign() {
+        val now = SystemClock.elapsedRealtime()
+        if (mode != Mode.DRIVING || now - lastSignAt < SIGN_COOLDOWN_MS) return
+        lastSignAt = now
+        event("Kamera přečetla ceduli měření rychlosti")
+        if (settings.voice) announcer.say(R.raw.v_sign, beeps = 1)
+        notifyAlert("Cedule měření rychlosti", null)
+    }
+
+    private fun report() {
+        val fix = lastFix
+        if (fix == null || SystemClock.elapsedRealtime() - lastFixAt > REPORT_MAX_AGE_MS) {
+            event("Radar nelze uložit, chybí poloha GPS")
+            return
+        }
+        db.addReport(
+            SpeedCamera(
+                "user", System.currentTimeMillis().toString(), CameraKind.REPORTED,
+                fix.lat, fix.lon, travelDeg = fix.bearing?.roundToInt()?.rem(360),
+            ),
+        )
+        loadedAt = null
+        event("Radar uložen")
+        if (settings.voice) announcer.say(R.raw.v_saved)
+    }
+
+    private fun hide(id: String) {
+        val camera = loaded.find { it.id == id } ?: return
+        // Both databases may know the same device, so hide every record at that spot.
+        loaded.filter { distanceMeters(it.lat, it.lon, camera.lat, camera.lon) < HIDE_METERS }.forEach(db::hide)
+        loadedAt = null
+        getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
+        event("Radar skryt")
+    }
+
+    private suspend fun update(force: Boolean) = updateLock.withLock {
+        val country = getSystemService(TelephonyManager::class.java).networkCountryIso.orEmpty().uppercase()
+        WatchState.flow.update { it.copy(legalWarning = LEGAL_WARNINGS[country]) }
+        if (getSystemService(ConnectivityManager::class.java).activeNetwork == null) {
+            if (force) withContext(Dispatchers.IO) { event("Databáze nelze aktualizovat, chybí internet") }
+            return@withLock
+        }
+        WatchState.flow.update { it.copy(updating = true) }
+        try {
+            withContext(Dispatchers.IO) {
+                val countries = setOf(CameraUpdater.HOME_COUNTRY, country).filter { it.length == 2 }.toSet()
+                val messages = updater.refresh(countries, lastFix?.let { it.lat to it.lon }, force)
+                messages.forEach(::event)
+                if (messages.isNotEmpty()) worker.post { loadedAt = null }
+            }
+        } finally {
+            WatchState.flow.update { it.copy(updating = false) }
+        }
+    }
+
+    private fun event(text: String) {
+        Log.i(TAG, text)
+        db.log(System.currentTimeMillis(), text)
+        val count = db.count()
+        WatchState.flow.update { it.copy(eventVersion = it.eventVersion + 1, cameraCount = count) }
+    }
+
+    private fun publish(ahead: List<CameraAhead> = emptyList()) {
+        val fix = lastFix
+        val around = if (fix == null) emptyList() else loaded.filter {
+            distanceMeters(fix.lat, fix.lon, it.lat, it.lon) <= AlertEngine.AHEAD_METERS
+        }
+        WatchState.flow.update {
+            it.copy(
+                mode = mode, fix = fix, ahead = ahead, around = around,
+                gpsOff = !locations.isProviderEnabled(LocationManager.GPS_PROVIDER),
+                sectionAverageKph = section.averageKph, sectionLimitKph = section.limitKph,
+            )
+        }
+        val text = statusText()
+        if (text != shownStatus) {
+            shownStatus = text
+            getSystemService(NotificationManager::class.java).notify(ID_STATUS, statusNotification())
+        }
+    }
+
+    private fun statusText(): String {
+        val state = WatchState.flow.value
+        val next = state.ahead.firstOrNull()
+        return when {
+            state.gpsOff -> "Poloha je v telefonu vypnutá, radary nehlídám"
+            state.mode != Mode.DRIVING -> "Čekám na jízdu"
+            state.fix == null -> "Hledám GPS"
+            // Rounded so that the notification is not redrawn every second.
+            next != null -> "${next.camera.kind.label()} za ${(next.distance / 100).roundToInt() * 100} m"
+            else -> "Jízda, žádný radar před vámi"
+        }
+    }
+
+    private fun statusNotification(): Notification =
+        NotificationCompat.Builder(this, CHANNEL_STATUS)
+            .setSmallIcon(R.drawable.ic_radar)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(statusText())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp())
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(0, "Radar tady", serviceAction(1, ACTION_REPORT))
+            .addAction(0, "Vypnout", serviceAction(2, ACTION_STOP))
+            .build()
+
+    private fun notifyAlert(text: String, action: NotificationCompat.Action?) {
+        val builder = NotificationCompat.Builder(this, CHANNEL_ALERT)
+            .setSmallIcon(R.drawable.ic_radar)
+            .setContentTitle(text)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setTimeoutAfter(20_000)
+            .setAutoCancel(true)
+            .setContentIntent(openApp())
+        action?.let(builder::addAction)
+        getSystemService(NotificationManager::class.java).notify(ID_ALERT, builder.build())
+    }
+
+    private fun serviceAction(code: Int, action: String): PendingIntent =
+        PendingIntent.getService(this, code, intent(this, action), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun openApp(): PendingIntent =
+        PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun granted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        const val ACTION_STOP = "stop"
+        const val ACTION_REPORT = "report"
+        const val ACTION_UPDATE = "update"
+        private const val ACTION_HIDE = "hide"
+        private const val EXTRA_CAMERA = "camera"
+        private const val TAG = "RadarWatch"
+        private const val CHANNEL_STATUS = "status"
+        private const val CHANNEL_ALERT = "alert"
+        private const val ID_STATUS = 1
+        private const val ID_ALERT = 2
+
+        private const val MOVING_MPS = 3f
+        private const val TICK_MS = 10_000L
+        private const val TRIAL_MS = 120_000L
+        private const val PARK_AFTER_MS = 5 * 60_000L
+        private const val WAKELOCK_MS = 60_000L
+        private const val GPS_LOST_MS = 20_000L
+        private const val UPDATE_CHECK_MS = 5 * 60_000L
+        private const val LOAD_METERS = 30_000.0
+        private const val RELOAD_METERS = 10_000.0
+        private const val HIDE_METERS = 60.0
+        private const val REPORT_MAX_AGE_MS = 15_000L
+        private const val SIGN_COOLDOWN_MS = 60_000L
+        private const val RADIO_COOLDOWN_MS = 10 * 60_000L
+
+        private val LEGAL_WARNINGS = mapOf(
+            "DE" to "V Německu řidič nesmí za jízdy používat upozornění na radary.",
+            "CH" to "Ve Švýcarsku jsou aplikace varující před radary zakázané.",
+            "FR" to "Ve Francii jsou upozornění na přesnou polohu radarů zakázaná.",
+        )
+
+        fun intent(context: Context, action: String? = null): Intent =
+            Intent(context, WatchService::class.java).setAction(action)
+
+        fun start(context: Context, action: String? = null) {
+            ContextCompat.startForegroundService(context, intent(context, action))
+        }
+    }
+}
+
+fun CameraKind.label(): String = when (this) {
+    CameraKind.SPOT -> "Radar"
+    CameraKind.SIGNAL -> "Kamera na semaforu"
+    CameraKind.SECTION -> "Úsekové měření"
+    CameraKind.VARIABLE -> "Radar s proměnným limitem"
+    CameraKind.ZONE -> "Měřený úsek"
+    CameraKind.REPORTED -> "Nahlášený radar"
+}

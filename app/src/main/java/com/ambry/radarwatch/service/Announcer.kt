@@ -1,0 +1,122 @@
+package com.ambry.radarwatch.service
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Log
+import com.ambry.radarwatch.R
+import com.ambry.radarwatch.core.CameraKind
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+
+/** Plays the bundled Czech voice prompts back to back, lowering other audio meanwhile. */
+class Announcer(private val context: Context) {
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val thread = HandlerThread("announcer").apply { start() }
+    private val handler = Handler(thread.looper)
+
+    fun camera(kind: CameraKind, distanceMeters: Double, limitKph: Int?, speeding: Boolean) {
+        val prompts = mutableListOf(
+            when (kind) {
+                CameraKind.SPOT, CameraKind.VARIABLE -> R.raw.v_radar
+                CameraKind.SIGNAL -> R.raw.v_signal
+                CameraKind.SECTION -> R.raw.v_section
+                CameraKind.ZONE -> R.raw.v_zone
+                CameraKind.REPORTED -> R.raw.v_reported
+            },
+            DISTANCES.minBy { abs(it.first - distanceMeters) }.second,
+        )
+        LIMITS[limitKph]?.let { prompts += it }
+        if (speeding) prompts += R.raw.v_slow_down
+        play(prompts, beeps = if (speeding) 3 else 1)
+    }
+
+    fun say(vararg prompts: Int, beeps: Int = 0) = play(prompts.toList(), beeps)
+
+    fun release() {
+        handler.removeCallbacksAndMessages(null)
+        thread.quitSafely()
+    }
+
+    private fun play(prompts: List<Int>, beeps: Int) {
+        val asked = SystemClock.elapsedRealtime()
+        handler.post {
+            // After waiting behind other prompts the spoken distance would be wrong.
+            if (SystemClock.elapsedRealtime() - asked > STALE_MS) return@post
+            val pcm = beep(beeps) + prompts.map { id -> context.resources.openRawResource(id).use { it.readBytes() } }
+                .fold(ByteArray(0)) { all, part -> all + part }
+            val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(ATTRIBUTES).build()
+            audio.requestAudioFocus(focus)
+            try {
+                writeAndWait(pcm)
+            } finally {
+                audio.abandonAudioFocusRequest(focus)
+            }
+        }
+    }
+
+    private fun writeAndWait(pcm: ByteArray) {
+        val track = try {
+            AudioTrack.Builder()
+                .setAudioAttributes(ATTRIBUTES)
+                .setAudioFormat(
+                    AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+                )
+                .setBufferSizeInBytes(pcm.size)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+        } catch (e: UnsupportedOperationException) {
+            Log.e(TAG, "Cannot open audio output for ${pcm.size} bytes", e)
+            return
+        }
+        try {
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            Thread.sleep(pcm.size * 1000L / 2 / SAMPLE_RATE + 150)
+        } finally {
+            track.release()
+        }
+    }
+
+    private fun beep(count: Int): ByteArray {
+        val on = SAMPLE_RATE * 12 / 100
+        val off = SAMPLE_RATE * 8 / 100
+        val bytes = ByteArray(count * (on + off) * 2)
+        for (n in 0 until count) for (i in 0 until on) {
+            val fade = minOf(i, on - i, 200) / 200.0
+            val sample = (sin(2 * PI * 1_100 * i / SAMPLE_RATE) * fade * 20_000).toInt()
+            val at = (n * (on + off) + i) * 2
+            bytes[at] = sample.toByte()
+            bytes[at + 1] = (sample shr 8).toByte()
+        }
+        return bytes
+    }
+
+    private companion object {
+        const val TAG = "RadarWatch"
+        const val SAMPLE_RATE = 22_050
+        const val STALE_MS = 3_000L
+        val ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        val DISTANCES = listOf(
+            1000 to R.raw.v_d1000, 700 to R.raw.v_d700, 500 to R.raw.v_d500,
+            300 to R.raw.v_d300, 200 to R.raw.v_d200, 100 to R.raw.v_d100,
+        )
+        val LIMITS = mapOf(
+            20 to R.raw.v_l20, 30 to R.raw.v_l30, 40 to R.raw.v_l40, 50 to R.raw.v_l50,
+            60 to R.raw.v_l60, 70 to R.raw.v_l70, 80 to R.raw.v_l80, 90 to R.raw.v_l90,
+            100 to R.raw.v_l100, 110 to R.raw.v_l110, 120 to R.raw.v_l120, 130 to R.raw.v_l130,
+        )
+    }
+}
