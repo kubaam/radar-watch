@@ -170,17 +170,16 @@ class WatchService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         // Android demands startForeground() even from a service that stops right away.
-        if (!goForeground() || !settings.watching) {
+        val foreground = goForeground()
+        if (intent?.action == ACTION_STOP) {
+            settings.watching = false
+            if (settings.root) Thread { RootOps.setWatched(false) }.start()
+        }
+        if (!foreground || !settings.watching) {
             stopSelf()
             return START_NOT_STICKY
         }
         when (intent?.action) {
-            ACTION_STOP -> {
-                settings.watching = false
-                if (settings.root) Thread { RootOps.setWatched(false) }.start()
-                stopSelf()
-                return START_NOT_STICKY
-            }
             ACTION_REPORT -> worker.post(::report)
             ACTION_HIDE -> intent.getStringExtra(EXTRA_CAMERA)?.let { id -> worker.post { hide(id) } }
             ACTION_UPDATE -> lifecycleScope.launch { update(force = true) }
@@ -191,7 +190,11 @@ class WatchService : LifecycleService() {
 
     override fun onDestroy() {
         unregisterReceiver(powerReceiver)
+        // The worker must be finished first, or it could start GPS again behind our back.
         worker.removeCallbacksAndMessages(null)
+        thread.quitSafely()
+        thread.join(3_000)
+        mode = Mode.OFF
         locations.removeUpdates(gpsListener)
         locations.removeUpdates(passiveListener)
         motionSensor()?.let { sensors.cancelTriggerSensor(motionListener, it) }
@@ -199,7 +202,6 @@ class WatchService : LifecycleService() {
         signs.release()
         announcer.release()
         wakeLock.release()
-        thread.quitSafely()
         WatchState.flow.update { WatchState(eventVersion = it.eventVersion + 1, cameraCount = it.cameraCount) }
         super.onDestroy()
     }
@@ -225,6 +227,9 @@ class WatchService : LifecycleService() {
             true
         } catch (e: SecurityException) {
             Log.e(TAG, "Location permission missing", e)
+            false
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "Android refused a start from the background", e)
             false
         }
     }
@@ -271,14 +276,21 @@ class WatchService : LifecycleService() {
         publish()
     }
 
+    private fun gpsEnabled(): Boolean = locations.isProviderEnabled(LocationManager.GPS_PROVIDER)
+
     private fun motionSensor(): Sensor? = sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
 
     private fun onTick() {
         if (mode != Mode.DRIVING) return
         val now = SystemClock.elapsedRealtime()
+        if (!gpsEnabled()) {
+            // Nothing to watch, so let the phone sleep. The GPS listener reports when location comes back.
+            applyDetectors()
+            publish()
+            wakeLock.release()
+            return
+        }
         wakeLock.acquire(WAKELOCK_MS)
-        // Stay in this mode while location is off: its listener reports when it comes back.
-        if (WatchState.flow.value.gpsOff) return publish()
         if (now - lastMovementAt > PARK_AFTER_MS) {
             enterParked()
             return
@@ -293,7 +305,7 @@ class WatchService : LifecycleService() {
 
     /** Starts or stops the camera and radio detectors to match mode, settings and temperature. */
     private fun applyDetectors() {
-        val driving = mode == Mode.DRIVING
+        val driving = mode == Mode.DRIVING && gpsEnabled()
         val hot = Build.VERSION.SDK_INT >= 29 &&
             getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
         // Text recognition is not available before the first unlock after a reboot.
@@ -327,7 +339,7 @@ class WatchService : LifecycleService() {
 
         val ahead = engine.ahead(fix, loaded)
         val change = section.onFix(fix, loaded)
-        engine.onFix(fix, ahead, inSection = section.averageKph != null)?.let(::alert)
+        engine.onFix(fix, ahead, inSection = section.endKnown)?.let(::alert)
         when (change) {
             null -> Unit
             SectionEvent.Started -> {
@@ -443,7 +455,7 @@ class WatchService : LifecycleService() {
         WatchState.flow.update {
             it.copy(
                 mode = mode, fix = fix, ahead = ahead, around = around,
-                gpsOff = !locations.isProviderEnabled(LocationManager.GPS_PROVIDER),
+                gpsOff = !gpsEnabled(),
                 sectionAverageKph = section.averageKph, sectionLimitKph = section.limitKph,
             )
         }

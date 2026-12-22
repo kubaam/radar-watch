@@ -58,6 +58,19 @@ class CameraDb private constructor(context: Context) : SQLiteOpenHelper(context,
         }
     }
 
+    /** Drops the regions so that they are downloaded again when needed. */
+    fun forgetRegions(prefix: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("camera", "region LIKE ?", arrayOf("$prefix%"))
+            db.delete("region", "name LIKE ?", arrayOf("$prefix%"))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun addReport(camera: SpeedCamera) = insert(writableDatabase, camera.source, camera)
 
     /** The user's own reports are deleted; database cameras are hidden so an update cannot bring them back. */

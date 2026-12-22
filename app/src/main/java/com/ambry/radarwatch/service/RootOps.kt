@@ -70,22 +70,23 @@ object RootOps {
 
     private fun run(script: String): Boolean {
         val process = try {
-            ProcessBuilder("su").redirectErrorStream(true).start()
+            ProcessBuilder("su").redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
         } catch (e: IOException) {
             Log.i(TAG, "No root: ${e.message}")
             return false
         }
         try {
             process.outputStream.bufferedWriter().use { it.write(script + "\n") }
-            val output = process.inputStream.bufferedReader().readText().trim()
-            if (!process.waitFor(30, TimeUnit.SECONDS)) return false
-            if (output.isNotEmpty()) Log.i(TAG, "su: $output")
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                Log.w(TAG, "Root shell timed out")
+                return false
+            }
             return process.exitValue() == 0
         } catch (e: IOException) {
             Log.w(TAG, "Root shell failed", e)
             return false
         } finally {
-            process.destroy()
+            process.destroyForcibly()
         }
     }
 

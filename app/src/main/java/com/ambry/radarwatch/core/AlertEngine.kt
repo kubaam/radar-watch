@@ -11,7 +11,7 @@ data class CameraAlert(val camera: SpeedCamera, val distance: Double, val stage:
 
 /** Decides which cameras lie ahead of the car and when to warn about them. */
 class AlertEngine {
-    private class Warned(val camera: SpeedCamera, var stage: CameraAlert.Stage, var lastSeenMs: Long)
+    private class Warned(val camera: SpeedCamera, val heading: Double, var stage: CameraAlert.Stage, var lastSeenMs: Long)
 
     private val warned = mutableListOf<Warned>()
 
@@ -34,6 +34,7 @@ class AlertEngine {
                 distanceMeters(fix.lat, fix.lon, it.camera.lat, it.camera.lon) > FORGET_METERS
         }
         if (fix.speedKph < MIN_SPEED_KPH) return null
+        val heading = fix.bearing ?: return null
         val lead = leadMeters(fix.speedMps)
         val near = nearMeters(fix.speedMps)
         for ((camera, distance) in ahead) {
@@ -42,11 +43,12 @@ class AlertEngine {
             val speeding = camera.limitKph != null && fix.speedKph > camera.limitKph + TOLERANCE_KPH
             val stage = if (distance <= near) CameraAlert.Stage.NEAR else CameraAlert.Stage.FAR
             // The same device often comes from two databases a few metres apart: treat it as one.
+            // Coming back from the other side is a new approach, though.
             val previous = warned.find {
-                distanceMeters(it.camera.lat, it.camera.lon, camera.lat, camera.lon) < SAME_PLACE_METERS
+                angleBetween(it.heading, heading) < 120 && distanceMeters(it.camera.lat, it.camera.lon, camera.lat, camera.lon) < SAME_PLACE_METERS
             }
             if (previous == null) {
-                warned += Warned(camera, stage, fix.timeMs)
+                warned += Warned(camera, heading, stage, fix.timeMs)
                 return CameraAlert(camera, distance, stage, speeding)
             }
             previous.lastSeenMs = fix.timeMs

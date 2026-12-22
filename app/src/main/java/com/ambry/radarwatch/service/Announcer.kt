@@ -31,11 +31,11 @@ class Announcer(private val context: Context) {
                 CameraKind.ZONE -> R.raw.v_zone
                 CameraKind.REPORTED -> R.raw.v_reported
             },
-            DISTANCES.minBy { abs(it.first - distanceMeters) }.second,
         )
         LIMITS[limitKph]?.let { prompts += it }
         if (speeding) prompts += R.raw.v_slow_down
-        play(prompts, beeps = if (speeding) 3 else 1)
+        val distance = DISTANCES.minBy { abs(it.first - distanceMeters) }.second
+        play(prompts, beeps = if (speeding) 3 else 1, distance = distance)
     }
 
     fun say(vararg prompts: Int, beeps: Int = 0) = play(prompts.toList(), beeps)
@@ -45,12 +45,14 @@ class Announcer(private val context: Context) {
         thread.quitSafely()
     }
 
-    private fun play(prompts: List<Int>, beeps: Int) {
+    /** Prompts queue up, so [distance] is left out when it would no longer be true. */
+    private fun play(prompts: List<Int>, beeps: Int, distance: Int? = null) {
         val asked = SystemClock.elapsedRealtime()
         handler.post {
-            // After waiting behind other prompts the spoken distance would be wrong.
-            if (SystemClock.elapsedRealtime() - asked > STALE_MS) return@post
-            val pcm = beep(beeps) + prompts.map { id -> context.resources.openRawResource(id).use { it.readBytes() } }
+            val waited = SystemClock.elapsedRealtime() - asked
+            if (waited > EXPIRED_MS) return@post
+            val spoken = if (distance == null || waited > STALE_MS) prompts else listOf(prompts.first(), distance) + prompts.drop(1)
+            val pcm = beep(beeps) + spoken.map { id -> context.resources.openRawResource(id).use { it.readBytes() } }
                 .fold(ByteArray(0)) { all, part -> all + part }
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(ATTRIBUTES).build()
@@ -105,7 +107,8 @@ class Announcer(private val context: Context) {
     private companion object {
         const val TAG = "RadarWatch"
         const val SAMPLE_RATE = 22_050
-        const val STALE_MS = 3_000L
+        const val STALE_MS = 2_000L
+        const val EXPIRED_MS = 15_000L
         val ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()

@@ -3,6 +3,7 @@ package com.ambry.radarwatch.service
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
@@ -10,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -62,7 +64,7 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         handler.post(wifiTick)
         if (bluetooth?.isEnabled == true) {
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
-            bluetooth.bluetoothLeScanner?.startScan(null, settings, bleCallback)
+            bluetooth.bluetoothLeScanner?.startScan(anyDevice(), settings, bleCallback)
         }
     }
 
@@ -75,6 +77,15 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         context.unregisterReceiver(wifiReceiver)
         if (bluetooth?.isEnabled == true) bluetooth.bluetoothLeScanner?.stopScan(bleCallback)
     }
+
+    /**
+     * Android pauses unfiltered scans while the screen is off, so ask for the data types that
+     * practically every device broadcasts: flags, names and manufacturer data. The zero mask accepts
+     * any content; a filter with the type alone counts as unfiltered.
+     */
+    private fun anyDevice(): List<ScanFilter>? =
+        if (Build.VERSION.SDK_INT < 33) null
+        else listOf(0x01, 0x08, 0x09, 0xFF).map { ScanFilter.Builder().setAdvertisingDataTypeWithData(it, byteArrayOf(0), byteArrayOf(0)).build() }
 
     private fun scanAsRoot(): Boolean {
         val shell = rootScanner ?: return false

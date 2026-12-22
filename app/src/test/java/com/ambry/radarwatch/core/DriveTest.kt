@@ -94,6 +94,22 @@ class DriveTest {
     }
 
     @Test
+    fun `warns again after a U-turn just behind the camera`() {
+        val there = drive(0.0, 2800.0, 50.0)
+        val back = drive(2800.0, 0.0, 50.0, startMs = there.last().timeMs + 1000)
+        assertEquals(2, alerts(there + back, listOf(camera(2000.0, eitherWay = true))).size)
+    }
+
+    @Test
+    fun `turning off a section does not hide the next one`() {
+        val left = camera(500.0, ref = "left", kind = CameraKind.SECTION).copy(end = GeoPoint(north(1200.0), lon0 + 0.01))
+        val next = camera(4000.0, ref = "next", kind = CameraKind.SECTION, endMeters = 5000.0)
+        val events = sections(drive(0.0, 6000.0, 50.0), listOf(left, next))
+        assertEquals(listOf(SectionEvent.Started, SectionEvent.Started), events.dropLast(1))
+        assertTrue(events.last() is SectionEvent.Ended)
+    }
+
+    @Test
     fun `measures a section with a known end`() {
         val events = sections(drive(0.0, 3000.0, 60.0), listOf(camera(500.0, kind = CameraKind.SECTION, endMeters = 1500.0)))
         assertEquals(SectionEvent.Started, events.first())

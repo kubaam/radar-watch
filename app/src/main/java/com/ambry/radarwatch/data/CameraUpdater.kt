@@ -46,6 +46,7 @@ class CameraUpdater(context: Context) {
                 val cameras = load()
                 // An empty answer for a region that had data means a broken source, not a camera-free country.
                 if (cameras.isEmpty() && box == null) throw IOException("prázdná odpověď")
+                if (region == OSM_REGION) db.forgetRegions("osm:")
                 db.replaceRegion(region, cameras, now, Parsers.SOURCE_OSM.takeIf { box != null }, box)
                 failures.remove(region)
                 "$label: ${cameras.size} radarů"
@@ -68,7 +69,7 @@ class CameraUpdater(context: Context) {
         }
         update(OSM_REGION, "OpenStreetMap $HOME_COUNTRY") { Parsers.overpass(request(OSM_EXTRACT)) }
         val extractFresh = now - (db.regionUpdates()[OSM_REGION] ?: 0) <= MAX_AGE_MS
-        if (position != null && !(extractFresh && position in HOME_AREA)) {
+        if (position != null && !(extractFresh && position in HOME_AREA && countries.size == 1)) {
             // Snap to a grid so that driving around does not create a new download for every kilometre.
             val lat = floor(position.first) + 0.5
             val lon = floor(position.second / 1.5) * 1.5 + 0.75
@@ -116,7 +117,7 @@ class CameraUpdater(context: Context) {
         private const val OSM_EXTRACT =
             "https://raw.githubusercontent.com/kubaam/radar-watch/main/app/src/main/assets/osm_cz.json"
 
-        /** Czechia's bounding box. Border areas inside it still get Czech data only from the extract. */
+        /** Czechia's bounding box; the mobile network tells apart the foreign corners inside it. */
         private val HOME_AREA = GeoBox(48.55, 12.09, 51.06, 18.86)
         private const val MAX_AGE_MS = 7 * 24 * 3_600_000L
         private const val BASE_RETRY_MS = 5 * 60_000L

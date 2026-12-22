@@ -24,6 +24,9 @@ class SectionTracker {
     private var lastPassed: GeoPoint? = null
 
     val limitKph: Int? get() = open?.limitKph
+
+    /** True inside a section whose end is known; an unpaired gantry may just as well have been an exit. */
+    val endKnown: Boolean get() = open?.end != null
     var averageKph: Double? = null
         private set
 
@@ -52,7 +55,10 @@ class SectionTracker {
         val seconds = (fix.timeMs - startTime) / 1000.0
         val average = if (seconds >= 5) travelled / seconds * 3.6 else fix.speedKph
         averageKph = average
-        if (travelled > MAX_SECTION_METERS) {
+        // Driving much further than the section is long means the driver turned off it.
+        val maxLength = section.end?.let { distanceMeters(section.lat, section.lon, it.lat, it.lon) * 1.5 + 500 }
+            ?: MAX_UNPAIRED_METERS
+        if (travelled > maxLength) {
             close()
             return null
         }
@@ -128,7 +134,7 @@ class SectionTracker {
         const val PASS_METERS = 60.0
         const val REARM_METERS = 150.0
         const val MIN_SECTION_METERS = 80.0
-        const val MAX_SECTION_METERS = 15_000.0
+        const val MAX_UNPAIRED_METERS = 5_000.0
         const val MAX_GAP_MS = 60_000L
         const val FIRST_WARNING_MS = 10_000L
         const val REPEAT_WARNING_MS = 30_000L
