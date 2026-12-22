@@ -1,6 +1,8 @@
 package com.ambry.radarwatch.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,10 +10,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+import android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
 import android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+import android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
 import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
 import android.provider.Settings.ACTION_WIFI_SETTINGS
 import android.provider.Settings.Panel
+import android.provider.Settings.canDrawOverlays
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,53 +26,55 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.ambry.radarwatch.core.DashcamBufferPolicy
+import com.ambry.radarwatch.core.Options
+import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
+import com.ambry.radarwatch.service.LinkService
+import com.ambry.radarwatch.service.LinkState
 import com.ambry.radarwatch.service.RootOps
 import com.ambry.radarwatch.service.WatchService
 import com.ambry.radarwatch.service.WatchState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class Options(
-    val watching: Boolean,
-    val voice: Boolean,
-    val radio: Boolean,
-    val signs: Boolean,
-    val dashcam: Boolean,
-    val dashcamMinutes: Int,
-    val dashcamAudio: Boolean,
-    val root: Boolean,
-    val monitor: Boolean,
-    val backgroundLocation: Boolean,
-    val appReports: Boolean,
+fun readOptions(context: Context, settings: Settings) = Options(
+    watching = settings.watching,
+    sound = settings.sound,
+    warnMeters = settings.warnMeters,
+    screen = settings.screen,
+    radio = settings.radio,
+    signs = settings.signs,
+    dashcam = settings.dashcam,
+    dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(settings.dashcamMinutes),
+    dashcamAudio = settings.dashcamAudio,
+    root = settings.root,
+    monitor = settings.monitor,
+    backgroundLocation = Build.VERSION.SDK_INT < 29 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED,
+    appReports = context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context),
 )
 
 class MainActivity : ComponentActivity() {
     private enum class CameraTarget { SIGNS, DASHCAM }
 
     private lateinit var settings: Settings
-    private var options by mutableStateOf(
-        Options(
-            watching = false,
-            voice = false,
-            radio = false,
-            signs = false,
-            dashcam = false,
-            dashcamMinutes = DashcamBufferPolicy.DEFAULT_BUFFER_MINUTES,
-            dashcamAudio = false,
-            root = false,
-            monitor = false,
-            backgroundLocation = false,
-            appReports = false,
-        ),
-    )
+    private var options by mutableStateOf(Options())
     private var message by mutableStateOf<String?>(null)
     private var rootBusy by mutableStateOf(false)
+    private var linked by mutableStateOf(false)
+    private var controller by mutableStateOf(false)
+    private var linkAsController = false
+
+    /** Address and name; not null while the user is choosing the other phone. */
+    private var pairedPhones by mutableStateOf<List<Pair<String, String>>?>(null)
+
+    private val linkPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { showPairedPhones() }
     private var pendingCameraTarget: CameraTarget? = null
 
     private val watchPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -102,63 +110,153 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
         val db = CameraDb.get(this)
+        refresh()
         setContent {
+            val link by LinkState.flow.collectAsStateWithLifecycle()
             WatchScreen(
-                options = options,
-                message = message,
+                options = if (controller) link.options else options,
+                message = message ?: link.message.takeIf { controller },
                 rootBusy = rootBusy,
-                loadEvents = { withContext(Dispatchers.IO) { db.recentEvents(30) } },
-                actions = Actions(
-                    toggleWatching = ::toggleWatching,
-                    report = { WatchService.start(this, WatchService.ACTION_REPORT) },
-                    update = { WatchService.start(this, WatchService.ACTION_UPDATE) },
-                    setVoice = { settings.voice = it; refresh() },
-                    setRadio = { settings.radio = it; refresh(); reapply() },
-                    setSigns = ::setSigns,
-                    setDashcam = ::setDashcam,
-                    setDashcamAudio = ::setDashcamAudio,
-                    setDashcamMinutes = {
-                        settings.dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(it)
-                        refresh()
-                        reapply()
-                    },
-                    saveDashcamClip = { WatchService.start(this, WatchService.ACTION_SAVE_DASHCAM) },
-                    setRoot = ::setRoot,
-                    setMonitor = { settings.monitor = it; refresh(); reapply() },
-                    switchLocationOn = ::switchLocationOn,
-                    setAppReports = ::setAppReports,
-                    openWifi = {
-                        startActivity(Intent(if (Build.VERSION.SDK_INT >= 29) Panel.ACTION_WIFI else ACTION_WIFI_SETTINGS))
-                    },
-                    openAppSettings = {
-                        startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-                    },
-                ),
+                link = LinkView(linked, controller, link.connected),
+                loadEvents = { if (controller) LinkState.flow.value.events else withContext(Dispatchers.IO) { db.recentEvents(30) } },
+                actions = if (controller) remoteActions else localActions,
             )
+            pairedPhones?.let { phones ->
+                PhonePicker(phones, onPick = ::linkWith, openBluetooth = { startActivity(Intent(ACTION_BLUETOOTH_SETTINGS)) }) { pairedPhones = null }
+            }
         }
+    }
+
+    private val localActions = Actions(
+        toggleWatching = ::toggleWatching,
+        report = { WatchService.start(this, WatchService.ACTION_REPORT) },
+        update = { WatchService.start(this, WatchService.ACTION_UPDATE) },
+        setSound = { change { sound = it } },
+        setWarnMeters = { change { warnMeters = it } },
+        setScreen = ::setScreen,
+        setRadio = { change { radio = it } },
+        setSigns = ::setSigns,
+        setDashcam = ::setDashcam,
+        setDashcamAudio = ::setDashcamAudio,
+        setDashcamMinutes = { change { dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(it) } },
+        saveDashcamClip = { WatchService.start(this, WatchService.ACTION_SAVE_DASHCAM) },
+        setRoot = ::setRoot,
+        setMonitor = { change { monitor = it } },
+        switchLocationOn = ::switchLocationOn,
+        setAppReports = ::setAppReports,
+        openWifi = {
+            startActivity(Intent(if (Build.VERSION.SDK_INT >= 29) Panel.ACTION_WIFI else ACTION_WIFI_SETTINGS))
+        },
+        openAppSettings = {
+            startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        },
+        link = ::startLinking,
+        unlink = ::unlink,
+    )
+
+    /** The same screen, but every change goes to the dash phone and comes back with its next state. */
+    private val remoteActions = Actions(
+        toggleWatching = { LinkService.send("watching", !LinkState.flow.value.options.watching) },
+        report = { LinkService.send("do", WatchService.ACTION_REPORT) },
+        update = { LinkService.send("do", WatchService.ACTION_UPDATE) },
+        setSound = { LinkService.send("sound", it.name) },
+        setWarnMeters = { LinkService.send("warn", it) },
+        setScreen = { LinkService.send("screen", it.name) },
+        setRadio = { LinkService.send("radio", it) },
+        setSigns = { LinkService.send("signs", it) },
+        setDashcam = { LinkService.send("dashcam", it) },
+        setDashcamAudio = { LinkService.send("audio", it) },
+        setDashcamMinutes = { LinkService.send("minutes", it) },
+        saveDashcamClip = { LinkService.send("do", WatchService.ACTION_SAVE_DASHCAM) },
+        setRoot = { onlyOnDash() },
+        setMonitor = { LinkService.send("monitor", it) },
+        switchLocationOn = { LinkService.send("location", true) },
+        setAppReports = { onlyOnDash() },
+        openWifi = ::onlyOnDash,
+        openAppSettings = ::onlyOnDash,
+        link = ::startLinking,
+        unlink = ::unlink,
+    )
+
+    private fun onlyOnDash() {
+        Toast.makeText(this, "Tohle jde nastavit jen přímo v dash telefonu.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun change(edit: Settings.() -> Unit) {
+        settings.edit()
+        refresh()
+        reapply()
+    }
+
+    private fun setScreen(mode: ScreenMode) {
+        message = null
+        change { screen = mode }
+        if (mode != ScreenMode.MANUAL && !settings.root && !canDrawOverlays(this)) {
+            message = "Aby se aplikace mohla sama otevřít, povolte jí zobrazení přes ostatní aplikace."
+            startActivity(Intent(ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    private fun startLinking(asController: Boolean) {
+        message = null
+        linkAsController = asController
+        val needed = buildList {
+            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filterNot(::granted)
+        if (needed.isEmpty()) showPairedPhones() else linkPermissions.launch(needed.toTypedArray())
+    }
+
+    private fun showPairedPhones() {
+        if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+            message = "Propojení telefonů potřebuje přístup k Bluetooth."
+            return
+        }
+        val adapter = getSystemService(BluetoothManager::class.java).adapter
+        @SuppressLint("MissingPermission") // Checked above.
+        val paired = adapter?.bondedDevices.orEmpty().map { it.address to (it.name ?: it.address) }
+        pairedPhones = paired
+    }
+
+    private fun linkWith(address: String) {
+        pairedPhones = null
+        if (linkAsController && settings.watching) toggleWatching()
+        settings.controller = linkAsController
+        settings.linkAddress = address
+        refresh()
+        LinkService.start(this)
+    }
+
+    private fun unlink() {
+        settings.linkAddress = ""
+        settings.controller = false
+        LinkService.stop(this)
+        WatchState.flow.value = WatchState()
+        refresh()
+        reapply()
     }
 
     override fun onResume() {
         super.onResume()
+        visible = true
         refresh()
+        if (linked) LinkService.start(this)
+        if (controller) return
         // Also brings back a service that was killed, and lets it use the camera again.
         if (settings.watching && granted(Manifest.permission.ACCESS_FINE_LOCATION)) WatchService.start(this)
     }
 
+    override fun onPause() {
+        visible = false
+        super.onPause()
+    }
+
     private fun refresh() {
-        options = Options(
-            watching = settings.watching,
-            voice = settings.voice,
-            radio = settings.radio,
-            signs = settings.signs,
-            dashcam = settings.dashcam,
-            dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(settings.dashcamMinutes),
-            dashcamAudio = settings.dashcamAudio,
-            root = settings.root,
-            monitor = settings.monitor,
-            backgroundLocation = Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
-            appReports = packageName in NotificationManagerCompat.getEnabledListenerPackages(this),
-        )
+        options = readOptions(this, settings)
+        linked = settings.linkAddress.isNotEmpty()
+        controller = settings.controller
+        // Without this the lock screen would cover the map that the service brings up.
+        if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(settings.screen != ScreenMode.MANUAL)
     }
 
     private fun toggleWatching() {
@@ -260,4 +358,10 @@ class MainActivity : ComponentActivity() {
 
     private fun granted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        /** Whether the driver can see the map right now. */
+        @Volatile var visible = false
+            private set
+    }
 }

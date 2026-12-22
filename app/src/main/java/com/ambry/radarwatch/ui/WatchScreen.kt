@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +26,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -78,6 +81,9 @@ import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.MapView
+import com.ambry.radarwatch.core.Options
+import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.bearingDegrees
 import com.ambry.radarwatch.core.distanceMeters
@@ -115,11 +121,15 @@ private val NightMap = ColorFilter.colorMatrix(
     ),
 )
 
+data class LinkView(val linked: Boolean, val controller: Boolean, val connected: Boolean)
+
 class Actions(
     val toggleWatching: () -> Unit,
     val report: () -> Unit,
     val update: () -> Unit,
-    val setVoice: (Boolean) -> Unit,
+    val setSound: (SoundMode) -> Unit,
+    val setWarnMeters: (Int) -> Unit,
+    val setScreen: (ScreenMode) -> Unit,
     val setRadio: (Boolean) -> Unit,
     val setSigns: (Boolean) -> Unit,
     val setDashcam: (Boolean) -> Unit,
@@ -132,6 +142,9 @@ class Actions(
     val switchLocationOn: () -> Unit,
     val setAppReports: (Boolean) -> Unit,
     val openWifi: () -> Unit,
+    /** True when this phone should control the other one. */
+    val link: (Boolean) -> Unit,
+    val unlink: () -> Unit,
 )
 
 @Composable
@@ -139,6 +152,7 @@ fun WatchScreen(
     options: Options,
     message: String?,
     rootBusy: Boolean,
+    link: LinkView,
     loadEvents: suspend () -> List<Pair<Long, String>>,
     actions: Actions,
 ) {
@@ -165,6 +179,7 @@ fun WatchScreen(
             } else {
                 SignBoard(state)
             }
+            if (link.controller && !link.connected) Note("Dash telefon není v dosahu.", WorkAmber)
             state.legalWarning?.let { Note(it, WorkAmber) }
             message?.let { Note(it, WorkAmber) }
             if (state.gpsOff) BigButton("Zapnout polohu", SignBlue, Modifier.fillMaxWidth(), true, actions.switchLocationOn)
@@ -181,10 +196,31 @@ fun WatchScreen(
                 BigButton("Radar tady", SignRed, Modifier.weight(1f), state.fix != null, actions.report)
             }
             Column {
-                Option(
-                    "Zvuková hlášení",
-                    if (options.voice) "Český hlas a pípnutí, funguje i bez internetu" else "Ticho, varuje jen obrazovka a oznámení",
-                    options.voice, true, actions.setVoice,
+                Choice(
+                    "Zvuk",
+                    when (options.sound) {
+                        SoundMode.VOICE -> "Český hlas a pípnutí, funguje i bez internetu"
+                        SoundMode.BEEP -> "Jedno pípnutí je varování, tři znamenají, že jedete moc rychle"
+                        SoundMode.SILENT -> "Varuje jen obrazovka a oznámení"
+                    },
+                    listOf(SoundMode.VOICE to "Hlas", SoundMode.BEEP to "Jen pípání", SoundMode.SILENT to "Ticho"),
+                    options.sound, actions.setSound,
+                )
+                Choice(
+                    "Varovat před radarem",
+                    if (options.warnMeters == 0) "Podle rychlosti: v obci 350 m, na dálnici 900 m" else "Vždy ${options.warnMeters} m předem",
+                    AlertEngine.WARN_METERS.map { it to if (it == 0) "Podle rychlosti" else "$it m" },
+                    options.warnMeters, actions.setWarnMeters,
+                )
+                Choice(
+                    "Zapnout obrazovku",
+                    when (options.screen) {
+                        ScreenMode.MANUAL -> "Obrazovku zapínáte sami"
+                        ScreenMode.ALERT -> "Při varování se rozsvítí a ukáže mapu"
+                        ScreenMode.DRIVE -> "Rozsvítí se po rozjezdu a svítí celou jízdu"
+                    },
+                    listOf(ScreenMode.MANUAL to "Ručně", ScreenMode.ALERT to "Při varování", ScreenMode.DRIVE to "Celou jízdu"),
+                    options.screen, actions.setScreen,
                 )
                 Option(
                     "Hlášení z Waze a dalších navigací",
@@ -239,6 +275,7 @@ fun WatchScreen(
                     Text("Aktualizovat", color = if (options.watching && !state.updating) SignWhite else Muted)
                 }
             }
+            LinkSection(link, actions)
             if (events.isNotEmpty()) EventLog(events)
             Text(
                 "Data: © přispěvatelé OpenStreetMap (ODbL), MapAtlas (CC BY 4.0), město Most. Databáze nejsou úplné, řiďte se značkami.",
@@ -268,21 +305,10 @@ private fun DashcamSection(options: Options, state: WatchState, actions: Actions
             enabled = true,
             onChange = actions.setDashcam,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Buffer:", color = Muted, fontSize = 14.sp)
-            for (minutes in DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES) {
-                FilterChip(
-                    selected = options.dashcamMinutes == minutes,
-                    onClick = { actions.setDashcamMinutes(minutes) },
-                    label = { Text("$minutes min") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SignBlue,
-                        selectedLabelColor = SignWhite,
-                        labelColor = SignWhite,
-                    ),
-                )
-            }
-        }
+        Choice(
+            "Délka videa", "Kolik posledních minut zůstává v telefonu",
+            DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.map { it to "$it min" }, options.dashcamMinutes, actions.setDashcamMinutes,
+        )
         Option("Nahrávat zvuk", "Mikrofon nahraje i hovor v autě", options.dashcamAudio, options.dashcam, actions.setDashcamAudio)
         val canSave = (state.dashcamRecording || state.dashcamBufferSeconds > 0) && !state.dashcamSaving
         BigButton(
@@ -448,6 +474,72 @@ private fun Option(title: String, detail: String, checked: Boolean, enabled: Boo
         Spacer(Modifier.width(12.dp))
         Switch(checked, null, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = SignWhite, checkedTrackColor = SignBlue))
     }
+}
+
+/** One of a few values, as chips that wrap on a narrow screen. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> Choice(title: String, detail: String, values: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Text(title, color = SignWhite, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Text(detail, color = Muted, fontSize = 14.sp, lineHeight = 18.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((value, label) in values) FilterChip(
+                selected = value == selected,
+                onClick = { onSelect(value) },
+                label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = SignBlue, selectedLabelColor = SignWhite, labelColor = SignWhite,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinkSection(link: LinkView, actions: Actions) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Propojení telefonů", color = SignWhite, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        val other = if (link.controller) "Dash telefon" else "Ovládací telefon"
+        Text(
+            when {
+                !link.linked -> "Druhý telefon uvidí mapu a radary a může všechno ovládat. Telefony nejdřív spárujte přes Bluetooth, ostatní je neuvidí."
+                link.connected -> "$other je připojený"
+                else -> "$other není v dosahu, připojí se sám"
+            },
+            color = Muted, fontSize = 14.sp, lineHeight = 18.sp,
+        )
+        if (link.linked) {
+            if (link.controller) Text(
+                "Automatický hotspot: Nastavení, Režimy a rutiny, nová rutina. Když: připojené zařízení Bluetooth, vyberte dash telefon. " +
+                    "Pak: Mobilní hotspot zapnout. Po skončení rutiny ho vraťte na vypnuto. Když rutina na Bluetooth nereaguje, " +
+                    "použijte místo něj oznámení „Dash telefon je v dosahu“ a „Dash telefon je pryč“.",
+                color = Muted, fontSize = 14.sp, lineHeight = 18.sp,
+            )
+            TextButton(onClick = actions.unlink) { Text("Zrušit propojení", color = SignWhite) }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { actions.link(false) }) { Text("Tohle je dash telefon", color = SignWhite) }
+                TextButton(onClick = { actions.link(true) }) { Text("Tímhle budu ovládat", color = SignWhite) }
+            }
+        }
+    }
+}
+
+@Composable
+fun PhonePicker(phones: List<Pair<String, String>>, onPick: (String) -> Unit, openBluetooth: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Vyberte druhý telefon") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (phones.isEmpty()) Text("Žádné zařízení není spárované.")
+                for ((address, name) in phones) TextButton(onClick = { onPick(address) }) { Text(name) }
+            }
+        },
+        confirmButton = { TextButton(onClick = openBluetooth) { Text("Spárovat nový") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Zrušit") } },
+    )
 }
 
 @Composable

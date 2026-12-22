@@ -36,7 +36,9 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 - Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
-- Zvuk jde vypnout. Pak varuje jen obrazovka, která za jízdy nezhasíná, a oznámení.
+- Zvuk má tři režimy: hlas, jen pípání, ticho. V tichu varuje obrazovka a oznámení.
+- První varování přijde podle rychlosti, nebo vždy 300, 500, 700 či 1000 m předem.
+- Obrazovka se umí sama rozsvítit a ukázat mapu, buď při varování, nebo na celou jízdu. Bez rootu k tomu potřebuje povolení zobrazovat se přes ostatní aplikace.
 
 ## Mapa a internet
 
@@ -58,6 +60,20 @@ Přepínač „Využít root“:
 - volitelně zachytává veškerý provoz Wi‑Fi v monitor módu. Jen za jízdy a telefon je při tom odpojený od Wi‑Fi. Vyzkoušeno na POCO F1.
 
 Pokud se Magisk nezeptá, povolte aplikaci ručně v záložce Superuser. Vypnutí přepínače skript i výjimku odstraní.
+
+## Dva telefony
+
+Stejnou aplikaci nainstalujte i do hlavního telefonu. Ten pak ukazuje mapu a radary z dash telefonu a může ho celý ovládat.
+
+1. Spárujte telefony v nastavení Bluetooth.
+2. V dash telefonu zvolte „Tohle je dash telefon“ a vyberte hlavní telefon.
+3. V hlavním telefonu zvolte „Tímhle budu ovládat“ a vyberte dash telefon.
+
+Spojení je šifrované a funguje jen mezi těmito dvěma telefony. Aplikace nic nevysílá do okolí a telefony kvůli ní nejsou viditelné. Za jízdy se dash telefon ozve do půl minuty. Když stojí a spí, může to trvat déle.
+
+Hotspot aplikace sama zapnout nesmí, Android to dovoluje jen systému. Na telefonech Samsung to udělají Režimy a rutiny: podmínka „připojené zařízení Bluetooth“, akce „Mobilní hotspot“. Po odpojení se hotspot zase vypne. Pro rutiny s oznámením posílá aplikace po 45 sekundách bez spojení text „Dash telefon je pryč“ a po připojení „Dash telefon je v dosahu“.
+
+Oprávnění a root jdou nastavit jen přímo v dash telefonu.
 
 ## Dashcam
 

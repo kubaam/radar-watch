@@ -2,7 +2,10 @@ package com.ambry.radarwatch.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
+import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.SoundMode
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -13,7 +16,32 @@ class Settings(context: Context) {
 
     /** Whether the user wants the service running, also after a reboot. */
     var watching by flag(false)
-    var voice by flag(true)
+    private val voice by flag(true)
+    private var soundName by text("")
+    private var screenName by text("")
+
+    /** Versions up to 1.1 knew only voice on and off. */
+    var sound: SoundMode
+        get() = SoundMode.entries.find { it.name == soundName } ?: if (voice) SoundMode.VOICE else SoundMode.SILENT
+        set(value) {
+            soundName = value.name
+        }
+
+    var screen: ScreenMode
+        get() = ScreenMode.entries.find { it.name == screenName } ?: ScreenMode.MANUAL
+        set(value) {
+            screenName = value.name
+        }
+
+    /** One of [AlertEngine.WARN_METERS]. */
+    var warnMeters by number(0)
+
+    /** Bluetooth address of the linked phone, empty without one. */
+    var linkAddress by text("")
+
+    /** This phone only controls the other one. */
+    var controller by flag(false)
+
     var radio by flag(true)
     var signs by flag(false)
     var root by flag(false)
@@ -36,5 +64,11 @@ class Settings(context: Context) {
         override fun getValue(thisRef: Settings, property: KProperty<*>) = prefs.getInt(property.name, default)
         override fun setValue(thisRef: Settings, property: KProperty<*>, value: Int) =
             prefs.edit().putInt(property.name, value).apply()
+    }
+
+    private fun text(default: String) = object : ReadWriteProperty<Settings, String> {
+        override fun getValue(thisRef: Settings, property: KProperty<*>) = prefs.getString(property.name, default) ?: default
+        override fun setValue(thisRef: Settings, property: KProperty<*>, value: String) =
+            prefs.edit().putString(property.name, value).apply()
     }
 }

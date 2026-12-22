@@ -18,10 +18,11 @@ class LiveMapTest {
 
     @Test
     fun `hotspot goes before capturing Wi-Fi`() {
-        assertFalse(mayCaptureWifi(running = false, onWifi = true, ridingMs = 600_000))
-        assertFalse(mayCaptureWifi(running = false, onWifi = false, ridingMs = 5_000))
-        assertTrue(mayCaptureWifi(running = false, onWifi = false, ridingMs = 60_000))
-        assertTrue(mayCaptureWifi(running = true, onWifi = false, ridingMs = 0))
+        assertFalse(mayCaptureWifi(running = false, onWifi = true, ridingMs = 600_000, hotspotNear = false))
+        assertFalse(mayCaptureWifi(running = false, onWifi = false, ridingMs = 5_000, hotspotNear = false))
+        assertTrue(mayCaptureWifi(running = false, onWifi = false, ridingMs = 60_000, hotspotNear = false))
+        assertTrue(mayCaptureWifi(running = true, onWifi = false, ridingMs = 0, hotspotNear = false))
+        assertFalse(mayCaptureWifi(running = true, onWifi = false, ridingMs = 600_000, hotspotNear = true))
     }
 
     @Test
