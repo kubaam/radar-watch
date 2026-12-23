@@ -32,7 +32,16 @@ Texts and voice are in English or Czech, by the language of the phone or your ch
 
 ## Install
 
-Download the [latest APK](https://github.com/kubaam/radar-watch/releases/latest), open it on Android 8 or newer, allow location all the time and tap “Start watching”.
+Open the [latest release](https://github.com/kubaam/radar-watch/releases/latest) on a phone with Android 8 or newer and pick one file. Root is not needed for either.
+
+| File | For whom |
+|---|---|
+| `radar-watch-…-standard.apk` | **Almost everyone.** All warnings, live patrols of your group, dashcam, map |
+| `radar-watch-…-full.apk` | Also reads patrol warnings from Waze and other navigation. Google Play Protect may block it, because it blocks every downloaded app that can read notifications or the screen |
+
+Then allow location all the time and tap “Start watching”. Both files share settings, so you can install one over the other, and each updates to its own kind.
+
+**Samsung (Galaxy S25 and others) refuses the file?** Auto Blocker stops every app from outside the store. Turn it off in Settings → Security and privacy → Auto Blocker, install the app and turn it back on.
 
 ## How it finds cameras
 
@@ -41,7 +50,7 @@ Download the [latest APK](https://github.com/kubaam/radar-watch/releases/latest)
 | GPS + database | Fixed cameras, red-light cameras, average-speed sections, stretches reserved for mobile radars | Main source, as good as the data |
 | Own reports | Places saved with “Camera here” | Stored in the phone |
 | Driver group (optional) | Patrols and cameras just reported by somebody with the same code, valid for an hour | As good as the members |
-| Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic and TomTom AmiGO, read from notifications or from the screen | Not verified with the real apps |
+| Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic and TomTom AmiGO, read from notifications or from the screen (full APK only) | Not verified with the real apps |
 | Rear camera (optional) | Czech speed check signs, read on the device | Extra, needs a phone mount |
 | Wi‑Fi and Bluetooth | Transmitters of Jenoptik, Gatsometer, Redflex, Tattile and others by MAC address | Catches few |
 
@@ -91,7 +100,7 @@ The code is under [GPL-3.0](LICENSE): use it, change it, share it, and keep your
 Needs JDK 17 and Android SDK 34. Kotlin and Jetpack Compose.
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testFullDebugUnitTest assembleRelease
 ```
 
-On Windows with WSL: `bash tools/build-wsl.sh testDebugUnitTest assembleDebug`, the APK ends up in `out/`.
+On Windows with WSL: `bash tools/build-wsl.sh testFullDebugUnitTest assembleRelease`, the APK ends up in `out/`.

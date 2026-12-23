@@ -28,9 +28,15 @@ Bez účtu, bez reklam, bez Google služeb. Radary hlídá i bez internetu.
 
 ## Instalace za minutu
 
-1. Stáhněte [nejnovější APK](https://github.com/kubaam/radar-watch/releases/latest) a otevřete ho v telefonu s Androidem 8 nebo novějším.
+1. V telefonu s Androidem 8 nebo novějším otevřete [poslední vydání](https://github.com/kubaam/radar-watch/releases/latest) a stáhněte jeden soubor, root není potřeba:
+   - `radar-watch-…-standard.apk` **je pro skoro každého**: všechna varování, hlídky skupiny, dashcam i mapa,
+   - `radar-watch-…-full.apk` navíc čte hlídky z Waze a dalších navigací. Google Play Protect ho může zablokovat, protože blokuje každou staženou aplikaci, která umí číst oznámení nebo obrazovku.
 2. Povolte polohu „Vždy“ a klepněte na „Zapnout hlídání“.
 3. Jeďte. Další verze si aplikace stahuje sama.
+
+Oba soubory sdílejí nastavení, jde tedy instalovat jeden přes druhý, a každý se aktualizuje na svou variantu.
+
+**Samsung (Galaxy S25 a další) soubor odmítne?** Automatické blokování zastaví každou aplikaci mimo obchod. Vypněte ho v Nastavení → Zabezpečení a soukromí → Automatické blokování, aplikaci nainstalujte a zase ho zapněte.
 
 Chybí v databázi radar, který znáte? Doplňte ho do [OpenStreetMap](https://www.openstreetmap.org/) jako `highway=speed_camera`, pomůžete tím všem. Chyby a nápady patří do [Issues](https://github.com/kubaam/radar-watch/issues).
 
@@ -51,7 +57,7 @@ Chybí v databázi radar, který znáte? Doplňte ho do [OpenStreetMap](https://
 
 **Skupina řidičů.** V nastavení založte skupinu a pošlete kód ostatním. Kdo klepne na „Hlídka tady“, varuje za jízdy všechny ostatní: hlídka je na mapě a aplikace ji ohlásí i se vzdáleností, stejně jako radar. Po hodině zmizí, dřív ji zruší kdokoli tlačítkem „Není tu“. Zprávy předává veřejný server [ntfy.sh](https://ntfy.sh) bez účtu. Vidí IP adresu, čas a zašifrovaný text, ne polohu ani kód. Poloha odejde jen po klepnutí na „Hlídka tady“, „Radar tady“ nebo na „Není tu“ u hlídky. Kdo zná kód, čte i píše, posílejte ho proto jen lidem, kterým věříte.
 
-**Z obrazovky navigace.** Waze ukazuje hlídky hlavně na obrazovce. Služba v Usnadnění přečte varování, vedle kterého je vzdálenost. Vidí jen vyjmenované navigace a nic neovládá. Navigace musí být vidět, stačí i rozdělená obrazovka. Android 13 a novější může zapnutí u aplikací mimo obchod odmítnout: v informacích o aplikaci pak v nabídce se třemi tečkami povolte omezená nastavení. S rootem se služba zapne sama.
+**Z obrazovky navigace (jen verze full).** Waze ukazuje hlídky hlavně na obrazovce. Služba v Usnadnění přečte varování, vedle kterého je vzdálenost. Vidí jen vyjmenované navigace a nic neovládá. Navigace musí být vidět, stačí i rozdělená obrazovka. Android 13 a novější může zapnutí u aplikací mimo obchod odmítnout: v informacích o aplikaci pak v nabídce se třemi tečkami povolte omezená nastavení. S rootem se služba zapne sama.
 
 **Dva telefony.** Když Waze běží v hlavním telefonu, varování jde přes Bluetooth do dash telefonu a ten ho ohlásí.
 
@@ -196,12 +202,12 @@ Kód je pod [GPL-3.0](LICENSE): používejte ho, upravujte a šiřte, svou verzi
 Potřebuje JDK 17 a Android SDK 34.
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testFullDebugUnitTest assembleRelease
 ```
 
-Na Windows ve WSL: `bash tools/build-wsl.sh testDebugUnitTest assembleDebug`, APK skončí v `out/`.
+Na Windows ve WSL: `bash tools/build-wsl.sh testFullDebugUnitTest assembleRelease`, APK skončí v `out/`.
 
-Testy na telefonu: `./gradlew connectedDebugAndroidTest`. Simulovaná jízda kolem skutečného místa (číslo je ID relace v OpenStreetMap):
+Testy na telefonu: `./gradlew connectedFullDebugAndroidTest`. Simulovaná jízda kolem skutečného místa (číslo je ID relace v OpenStreetMap):
 
 ```bash
 python tools/simulate_drive.py 3367241 95
