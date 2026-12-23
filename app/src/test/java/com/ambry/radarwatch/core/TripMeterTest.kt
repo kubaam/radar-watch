@@ -38,6 +38,15 @@ class TripMeterTest {
     }
 
     @Test
+    fun `a jump of GPS is not a ride`() {
+        drive(60, 25.0)
+        time += 20_000
+        lat += 0.1
+        drive(60, 25.0)
+        assertEquals(3_000.0, meter.finish()!!.meters, 60.0)
+    }
+
+    @Test
     fun `one camera from two databases is one`() {
         drive(60, 20.0)
         val camera = SpeedCamera("osm", "1", CameraKind.SPOT, 50.0, 14.0)

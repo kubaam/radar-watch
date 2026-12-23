@@ -609,6 +609,7 @@ class WatchService : LifecycleService() {
         if (settings.screen != ScreenMode.MANUAL) lightUp()
         val quiet = settings.quietAtLimit && camera.limitKph != null && !alert.speeding
         if (!quiet) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding)
+        if (MainActivity.visible) return // The notification would cover the sign that says the same.
         val hide = PendingIntent.getService(
             this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

@@ -56,7 +56,7 @@ internal val AlarmText = Color(0xFFFF6B70)
 internal fun BoxScope.Attribution() {
     Text(
         "© OpenStreetMap",
-        Modifier.align(Alignment.TopStart).padding(6.dp).background(Asphalt.copy(alpha = 0.6f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
+        Modifier.align(Alignment.BottomStart).padding(6.dp).background(Asphalt.copy(alpha = 0.6f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
         Muted, 10.sp,
     )
 }

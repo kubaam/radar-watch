@@ -10,6 +10,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.Fix
 import androidx.compose.runtime.produceState
@@ -280,7 +282,7 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
             }
             rotate(if (display.headingUp) 0f else pose.heading.toFloat(), car) { drawCar(car) }
         }
-        if (tiled) Box(Modifier.fillMaxSize()) { Attribution() }
+        if (tiled) Box(Modifier.fillMaxSize().padding(bottom = below)) { Attribution() }
     }
 }
 
@@ -336,6 +338,6 @@ private fun DrawScope.drawCamera(measurer: TextMeasurer, camera: SpeedCamera, at
     drawCircle(SignWhite, radius, at)
     drawCircle(SignRed.copy(alpha = if (ahead) 1f else 0.75f), radius * 0.86f, at, style = Stroke(radius * 0.28f))
     if (!ahead) return
-    val text = measurer.measure(camera.limitKph?.toString() ?: "?", TextStyle(Color.Black, 13.sp, FontWeight.Bold))
+    val text = measurer.measure(if (camera.kind == CameraKind.PATROL) "P" else camera.limitKph?.toString() ?: "?", TextStyle(Color.Black, 13.sp, FontWeight.Bold))
     drawText(text, topLeft = Offset(at.x - text.size.width / 2f, at.y - text.size.height / 2f))
 }

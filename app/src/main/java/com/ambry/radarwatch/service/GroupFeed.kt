@@ -131,6 +131,8 @@ class GroupFeed(
     private fun open(path: String): HttpURLConnection = (URL("$server/${code.channel}$path").openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000
         setRequestProperty("User-Agent", "RadarWatch/1.0 (Android)")
+        // Android asks for gzip by itself, and unpacking holds a message back until more data comes.
+        setRequestProperty("Accept-Encoding", "identity")
     }
 
     private fun check(open: HttpURLConnection) {

@@ -69,7 +69,7 @@ object RootOps {
             all=$(settings get secure enabled_accessibility_services) || exit 1
             [ "${'$'}all" = null ] && all=
             others=$(echo "${'$'}all" | tr ':' '\n' | grep -vxF '$own' | grep . | tr '\n' ':')
-            settings put secure enabled_accessibility_services "${'$'}others${if (allow) own else ""}"
+            settings put secure enabled_accessibility_services "${'$'}{others}${if (allow) own else ""}"
             ${if (allow) "settings put secure accessibility_enabled 1" else ""}
             """.trimIndent(),
         )

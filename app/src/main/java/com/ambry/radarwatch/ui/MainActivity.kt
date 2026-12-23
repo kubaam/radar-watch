@@ -53,6 +53,7 @@ import com.ambry.radarwatch.service.ScreenReportReader
 import com.ambry.radarwatch.service.WatchService
 import com.ambry.radarwatch.service.WatchState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -514,7 +515,11 @@ class MainActivity : ComponentActivity() {
                 startActivity(Intent(ACTION_ACCESSIBILITY_SETTINGS))
             }
             refresh()
-            if (done) readsScreens = on // Android connects the service a moment later.
+            if (done) { // Android connects the service a moment later.
+                readsScreens = on
+                delay(2_000)
+                refresh()
+            }
         }
     }
 

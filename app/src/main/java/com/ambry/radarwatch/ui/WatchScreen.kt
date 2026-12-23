@@ -196,14 +196,18 @@ private fun DriveScreen(
             Column(safe.weight(0.42f).fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SignBoard(state)
-                    AbsentButton(state, actions)
                     notes()
-                    DashcamWindow(state, options.dashcam && options.dashcamPreview && !link.controller)
                 }
                 Speed(state, openSettings)
-                DriveButtons(options, state, actions)
+                DriveButtons(options, state, actions, Modifier.height(48.dp))
             }
-            MapOrRoad(fix, state, ahead, display, Modifier.weight(0.58f).fillMaxHeight(), above = 24.dp, below = 0.dp)
+            Box(Modifier.weight(0.58f).fillMaxHeight()) {
+                MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = 24.dp, below = 0.dp)
+                Column(safe.align(Alignment.TopEnd).padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.End) {
+                    AbsentButton(state, actions)
+                    DashcamWindow(state, options.dashcam && options.dashcamPreview && !link.controller)
+                }
+            }
         }
     } else {
         var panel by remember { mutableStateOf(0) }
@@ -223,7 +227,7 @@ private fun DriveScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Speed(state, openSettings)
-                DriveButtons(options, state, actions)
+                DriveButtons(options, state, actions, Modifier)
             }
         }
     }
@@ -355,23 +359,23 @@ private fun Speed(state: WatchState, openSettings: () -> Unit) {
 }
 
 @Composable
-private fun DriveButtons(options: Options, state: WatchState, actions: Actions) {
+private fun DriveButtons(options: Options, state: WatchState, actions: Actions, size: Modifier) {
     if (!options.watching) {
-        BigButton("Zapnout hlídání", SignBlue, Modifier.fillMaxWidth(), true, actions.toggleWatching)
+        BigButton("Zapnout hlídání", SignBlue, size.fillMaxWidth(), true, actions.toggleWatching)
         return
     }
     // An older dash phone would ignore the patrol without a word.
     if (state.hiddenCount != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        BigButton("Hlídka tady", SignBlue, Modifier.weight(1f), state.fix != null, actions.reportPatrol)
-        BigButton("Radar tady", SignRed, Modifier.weight(1f), state.fix != null, actions.report)
+        BigButton("Hlídka tady", SignBlue, size.weight(1f), state.fix != null, actions.reportPatrol)
+        BigButton("Radar tady", SignRed, size.weight(1f), state.fix != null, actions.report)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (state.hiddenCount == null) BigButton("Radar tady", SignRed, Modifier.weight(1f), state.fix != null, actions.report)
+        if (state.hiddenCount == null) BigButton("Radar tady", SignRed, size.weight(1f), state.fix != null, actions.report)
         if (options.dashcam) {
             val canSave = (state.dashcamRecording || state.dashcamBufferSeconds > 0) && !state.dashcamSaving
-            BigButton(if (state.dashcamSaving) "Ukládám…" else "Uložit video", SignBlue, Modifier.weight(1f), canSave, actions.saveDashcamClip)
+            BigButton(if (state.dashcamSaving) "Ukládám…" else "Uložit video", SignBlue, size.weight(1f), canSave, actions.saveDashcamClip)
         } else {
-            BigButton("Vypnout", Verge, Modifier.weight(1f), true, actions.toggleWatching)
+            BigButton("Vypnout", Verge, size.weight(1f), true, actions.toggleWatching)
         }
     }
 }

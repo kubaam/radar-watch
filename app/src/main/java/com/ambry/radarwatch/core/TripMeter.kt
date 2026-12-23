@@ -33,7 +33,8 @@ class TripMeter {
         if (previous == null) return
         val elapsed = fix.timeMs - previous.timeMs
         if (elapsed > GAP_MS) {
-            meters += distanceMeters(previous.lat, previous.lon, fix.lat, fix.lon)
+            val jump = distanceMeters(previous.lat, previous.lon, fix.lat, fix.lon)
+            if (jump / elapsed * 1_000 < MAX_MPS) meters += jump
             return
         }
         // Speed is measured by itself, so standing still does not add up the wandering of the position.
@@ -56,6 +57,7 @@ class TripMeter {
     private companion object {
         const val MOVING_MPS = 1.0
         const val GAP_MS = 10_000L
+        const val MAX_MPS = 70.0
         const val MIN_METERS = 500.0
         const val SAME_PLACE_METERS = 120.0
     }
