@@ -91,6 +91,7 @@ import com.ambry.radarwatch.core.Side
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.isNewer
 import com.ambry.radarwatch.core.isSameDeviceAs
+import com.ambry.radarwatch.core.mostImportant
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.DashcamPreview
 import com.ambry.radarwatch.service.Mode
@@ -440,12 +441,12 @@ private fun isSpeeding(state: WatchState, limit: Int?): Boolean {
 }
 
 private fun currentLimit(state: WatchState): Int? =
-    if (state.mode != Mode.DRIVING) null else state.sectionLimitKph ?: state.ahead.firstOrNull()?.camera?.limitKph ?: state.roadLimitKph
+    if (state.mode != Mode.DRIVING) null else state.sectionLimitKph ?: state.ahead.find { !it.camera.kind.isTraffic }?.camera?.limitKph ?: state.roadLimitKph
 
 /** The answer to "what is ahead of me", drawn as a blue information sign that turns red when speeding. */
 @Composable
 private fun SignBoard(state: WatchState, details: Boolean, compact: Boolean = false) {
-    val next = state.ahead.firstOrNull()
+    val next = state.ahead.mostImportant(state.fix?.speedMps ?: 0.0)
     val section = state.inSection
     val (big, small) = when {
         state.mode == Mode.OFF -> tr("Vypnuto", "Off") to tr("Radary se nehlídají", "Cameras are not watched")

@@ -78,4 +78,19 @@ class LinkProtocolTest {
         /** Never edit: this is what a phone with version 1.2.0 really sends and needs to receive. */
         const val OLD = """{"mode":"DRIVING","fix":[50.0,14.5,25.0,359.5],"around":[],"ahead":[{"source":"osm","ref":"1","kind":"SECTION","lat":50.001,"lon":14.5,"limit":80,"m":111}],"average":81.5,"sectionLimit":80,"roadLimit":90,"gpsOff":false,"signCamera":true,"cameras":1234,"updating":false,"eventVersion":7,"legal":"Pozor","internet":"Bluetooth","recording":true,"buffer":60,"saved":2,"saving":false,"options":{"watching":true,"sound":"BEEP","warn":700,"speeding":10,"screen":"DRIVE","radio":true,"signs":true,"dashcam":true,"minutes":5,"audio":true,"root":true,"monitor":true,"background":false,"reports":true},"events":[{"at":1700000000000,"text":"Radar"}],"message":"Zpráva"}"""
     }
+
+    @Test
+    fun `traffic reaches a new phone and an old one does not take it for a camera`() {
+        val jam = SpeedCamera("live", "JAM,50.0005,14.5", CameraKind.JAM, 50.0005, 14.5)
+        val state = WatchState(
+            mode = Mode.DRIVING, fix = Fix(50.0, 14.5, 25.0, 0.0, timeMs = 0), nearby = jam,
+            ahead = listOf(CameraAhead(jam, 55.0), CameraAhead(near, 111.0)), around = listOf(near, jam),
+        )
+        val line = Snapshot(state, Options()).encode()
+        assertEquals(state, decodeSnapshot(line).state)
+        val json = JSONObject(line)
+        assertEquals(1, json.getJSONArray("ahead").length())
+        assertEquals(1, json.getJSONArray("around").length())
+        assertFalse(json.has("nearby"))
+    }
 }

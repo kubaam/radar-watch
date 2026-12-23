@@ -11,6 +11,13 @@ data class CameraAhead(
     val measured: Measured = Measured.UNKNOWN,
 )
 
+/**
+ * What the sign shows. Trouble in traffic gives way to a camera or a patrol behind it as soon as that one is close enough
+ * to be warned about.
+ */
+fun List<CameraAhead>.mostImportant(speedMps: Double): CameraAhead? =
+    find { !it.camera.kind.isTraffic && it.distance <= AlertEngine.leadMeters(speedMps) } ?: firstOrNull()
+
 /** Which traffic a camera measures. */
 enum class Measured {
     UNKNOWN, THIS_WAY, BOTH_WAYS;
@@ -74,9 +81,9 @@ class AlertEngine {
             val speeding = camera.limitKph != null && fix.speedKph > camera.limitKph + TOLERANCE_KPH
             val stage = if (distance <= near) CameraAlert.Stage.NEAR else CameraAlert.Stage.FAR
             // The same device often comes from two databases a few metres apart: treat it as one.
-            // Coming back from the other side is a new approach, though.
+            // Coming back from the other side is a new approach, though, and road works must not silence a camera behind them.
             val previous = warned.find {
-                angleBetween(it.heading, heading) < 120 && distanceMeters(it.camera.lat, it.camera.lon, camera.lat, camera.lon) < SAME_PLACE_METERS
+                it.camera.kind.isTraffic == camera.kind.isTraffic && angleBetween(it.heading, heading) < 120 && distanceMeters(it.camera.lat, it.camera.lon, camera.lat, camera.lon) < SAME_PLACE_METERS
             }
             if (previous == null) {
                 warned += Warned(camera, heading, stage, fix.timeMs)
@@ -115,7 +122,8 @@ class AlertEngine {
         val near = distance <= nearMeters(fix.speedMps)
         // Close to the camera only the clearly opposite direction is ruled out: some axes in the databases
         // are plain wrong, and the car may be just turning into the measured road.
-        if (!camera.measures(heading)) return near && sideways < ROAD_METERS && camera.measures(heading, 125.0)
+        // Traffic was met by somebody who really went that way.
+        if (!camera.measures(heading)) return !camera.kind.isTraffic && near && sideways < ROAD_METERS && camera.measures(heading, 125.0)
         if (fix.estimated && offAxis <= ESTIMATED_CONE_DEGREES) return true
         // Roads bend, so accept a wide cone far away, a corridor closer by and any bend just before the camera.
         return offAxis <= CONE_DEGREES || sideways < CORRIDOR_METERS || near

@@ -60,6 +60,9 @@ data class Patrol(
 class PatrolBoard {
     private val patrols = mutableListOf<Patrol>()
 
+    /** What is over. The server repeats old messages after a dropout, and the report would come back. */
+    private val ended = mutableListOf<Patrol>()
+
     /** Returns whether it is a patrol that was not known yet. */
     fun add(patrol: Patrol, nowMs: Long): Boolean {
         expire(nowMs)
@@ -67,12 +70,15 @@ class PatrolBoard {
         val same = patrols.filter { it.isSameAs(patrol) }
         if (patrol.gone) {
             patrols.removeAll(same.filter { it.atMs <= patrol.atMs })
+            ended += patrol
+            if (ended.size > MAX_PATROLS) ended.removeAt(0)
             return false
         }
+        if (ended.any { it.atMs >= patrol.atMs && it.isSameAs(patrol) }) return false
         // A confirmation prolongs the life but keeps the place, so that nobody is warned twice.
         val known = same.maxByOrNull { it.atMs }
         patrols.removeAll(same)
-        patrols += known?.copy(atMs = maxOf(known.atMs, patrol.atMs)) ?: patrol
+        patrols += known?.copy(atMs = maxOf(known.atMs, patrol.atMs), travelDeg = known.travelDeg ?: patrol.travelDeg) ?: patrol
         if (patrols.size > MAX_PATROLS) patrols.remove(patrols.minBy { it.atMs })
         return known == null
     }
@@ -86,6 +92,7 @@ class PatrolBoard {
 
     private fun expire(nowMs: Long) {
         patrols.removeAll { nowMs - it.atMs > it.lifeMs }
+        ended.removeAll { nowMs - it.atMs > it.lifeMs }
     }
 
     /** A patrol may stand at an accident, and each has its own end. On a motorway the two directions are apart as well. */

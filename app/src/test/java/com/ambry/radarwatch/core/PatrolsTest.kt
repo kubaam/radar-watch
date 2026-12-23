@@ -106,4 +106,50 @@ class PatrolsTest {
         board.add(Patrol(CameraKind.WORKS, 50.0, 14.0, now + 63 * 60_000L, gone = true), now + 63 * 60_000L)
         assertEquals("the end of the works leaves the accident", setOf(CameraKind.ACCIDENT), kinds(64))
     }
+
+    @Test
+    fun `road works do not silence a camera or a patrol behind them`() {
+        val works = Patrol(CameraKind.WORKS, 50.0, 14.0, now, travelDeg = 0).toCamera()
+        for (kind in listOf(CameraKind.SPOT, CameraKind.PATROL)) {
+            val behind = SpeedCamera("osm", "1", kind, 50.0 + 80 / METERS_PER_DEGREE, 14.0)
+            val engine = AlertEngine()
+            val told = (0..60).mapNotNull { second ->
+                val fix = Fix(49.99 + second * 20 / METERS_PER_DEGREE, 14.0, 20.0, 0.0, 1_000L * second)
+                engine.onFix(fix, engine.ahead(fix, listOf(works, behind)))?.camera?.kind
+            }
+            assertEquals(setOf(CameraKind.WORKS, kind), told.toSet())
+        }
+        assertEquals("a road that crosses is not concerned", 0, AlertEngine().ahead(Fix(50.0, 13.999, 20.0, 90.0, 1_000), listOf(works)).size)
+    }
+
+    @Test
+    fun `the sign and the button prefer a close camera to traffic before it`() {
+        val works = CameraAhead(Patrol(CameraKind.WORKS, 50.0, 14.0, now).toCamera(), 100.0)
+        val radar = CameraAhead(patrol.toCamera(), 200.0)
+        assertEquals(radar, listOf(works, radar).mostImportant(14.0))
+        assertEquals("still too far to matter", works, listOf(works, radar.copy(distance = 1_500.0)).mostImportant(14.0))
+        val prompt = HidePrompt()
+        assertEquals(works.camera, prompt.onFix(listOf(works), 1_000))
+        assertEquals(radar.camera, prompt.onFix(listOf(works, radar), 2_000))
+        assertEquals(radar.camera, prompt.onFix(listOf(works), 3_000))
+    }
+
+    @Test
+    fun `what is over does not come back with old messages`() {
+        val board = PatrolBoard()
+        val works = Patrol(CameraKind.WORKS, 50.0, 14.0, now, travelDeg = 0)
+        board.add(works, now)
+        board.add(works.copy(atMs = now + 1_000, gone = true), now + 1_000)
+        assertFalse(board.add(works, now + 2_000))
+        assertTrue(board.cameras(now + 2_000).isEmpty())
+        assertTrue("somebody has seen it again", board.add(works.copy(atMs = now + 5_000), now + 5_000))
+    }
+
+    @Test
+    fun `a confirmation adds the missing direction`() {
+        val board = PatrolBoard()
+        board.add(Patrol(CameraKind.JAM, 50.0, 14.0, now), now)
+        board.add(Patrol(CameraKind.JAM, 50.0, 14.0, now + 1, travelDeg = 90), now + 1)
+        assertEquals(90, board.cameras(now + 1).single().travelDeg)
+    }
 }

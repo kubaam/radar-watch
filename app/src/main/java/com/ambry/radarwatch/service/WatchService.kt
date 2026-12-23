@@ -68,6 +68,7 @@ import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.TripMeter
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.isPolice
+import com.ambry.radarwatch.core.mostImportant
 import com.ambry.radarwatch.core.oneForEachDevice
 import com.ambry.radarwatch.core.reportMeters
 import com.ambry.radarwatch.core.mayCaptureWifi
@@ -140,6 +141,9 @@ class WatchService : LifecycleService() {
 
     /** Seen going faster than anyone walks since the last parking. */
     private var riding = false
+
+    /** Where the car was going before it stopped, because a queue is mostly reported while standing in it. */
+    private var lastBearing: Double? = null
     private var ridingSince = 0L
     private var capturing = false
     private var wifiSeenAt = 0L
@@ -474,6 +478,7 @@ class WatchService : LifecycleService() {
         mode = Mode.PARKED
         lastFix = null
         riding = false
+        lastBearing = null
         locations.removeUpdates(gpsListener)
         sensors.requestTriggerSensor(motionListener, sensor)
         wakeLock.release()
@@ -611,6 +616,7 @@ class WatchService : LifecycleService() {
         ) ?: return
         val now = SystemClock.elapsedRealtime()
         lastFix = fix
+        fix.bearing?.let { lastBearing = it }
         lastFixAt = now
         dashcamStorage.addTrackPoint(TrackPoint(System.currentTimeMillis(), fix.lat, fix.lon, fix.speedKph.roundToInt()))
         trip.onFix(fix)
@@ -728,7 +734,7 @@ class WatchService : LifecycleService() {
 
     private fun reportTraffic(kind: CameraKind) {
         val fix = freshFix() ?: return
-        val report = Patrol(kind, fix.lat, fix.lon, System.currentTimeMillis(), travelDeg = fix.bearing?.roundToInt()?.mod(360))
+        val report = Patrol(kind, fix.lat, fix.lon, System.currentTimeMillis(), travelDeg = (fix.bearing ?: lastBearing)?.roundToInt()?.mod(360))
         patrols.add(report, report.atMs)
         group?.send(report)
         event(tr("Uloženo: ${kind.label()}", "Saved: ${kind.label()}"))
@@ -842,7 +848,7 @@ class WatchService : LifecycleService() {
 
     private fun statusText(): String {
         val state = WatchState.flow.value
-        val next = state.ahead.firstOrNull()
+        val next = state.ahead.mostImportant(state.fix?.speedMps ?: 0.0)
         return when {
             state.gpsOff -> tr("Poloha je v telefonu vypnutá, radary nehlídám", "Location is off in the phone, not watching cameras")
             state.mode != Mode.DRIVING -> tr("Čekám na jízdu", "Waiting for a ride")

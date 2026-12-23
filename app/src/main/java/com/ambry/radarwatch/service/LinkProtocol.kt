@@ -30,9 +30,14 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("mode", state.mode.name)
     state.fix?.let { fix ->
         put("fix", JSONArray(listOf(fix.lat, fix.lon, fix.speedMps, fix.bearing ?: -1.0)))
-        put("around", JSONArray(state.around.filter { distanceMeters(fix.lat, fix.lon, it.lat, it.lon) < AROUND_METERS }.map { it.encode() }))
+        val (traffic, around) = state.around.filter { distanceMeters(fix.lat, fix.lon, it.lat, it.lon) < AROUND_METERS }.partition { it.kind.isTraffic }
+        put("around", JSONArray(around.map { it.encode() }))
+        put("trafficAround", JSONArray(traffic.map { it.encode() }))
     }
-    put("ahead", JSONArray(state.ahead.map { it.camera.encode().put("m", it.distance).put("side", it.side?.name).put("measured", it.measured.name) }))
+    // Versions up to 1.5.0 show every kind they do not know as a speed camera, so traffic goes where they do not look.
+    val (traffic, ahead) = state.ahead.partition { it.camera.kind.isTraffic }
+    put("ahead", JSONArray(ahead.map { it.encode() }))
+    put("trafficAhead", JSONArray(traffic.map { it.encode() }))
     put("inSection", state.inSection)
     put("sectionLimit", state.sectionLimitKph)
     put("roadLimit", state.roadLimitKph)
@@ -40,7 +45,7 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("signCamera", state.signCameraOn)
     put("cameras", state.cameraCount)
     put("hidden", state.hiddenCount)
-    put("nearby", state.nearby?.encode())
+    put(if (state.nearby?.kind?.isTraffic == true) "trafficNearby" else "nearby", state.nearby?.encode())
     put("groupOnline", state.groupOnline)
     put("updating", state.updating)
     put("eventVersion", state.eventVersion)
@@ -79,6 +84,8 @@ private fun Options.encode() = JSONObject().apply {
     put("group", group)
 }
 
+private fun CameraAhead.encode() = camera.encode().put("m", distance).put("side", side?.name).put("measured", measured.name)
+
 private fun SpeedCamera.encode() = JSONObject().apply {
     put("source", source)
     put("ref", ref)
@@ -94,14 +101,15 @@ private fun SpeedCamera.encode() = JSONObject().apply {
  */
 fun decodeSnapshot(line: String): Snapshot {
     val json = JSONObject(line)
-    val ahead = json.getJSONArray("ahead").objects().map { CameraAhead(it.camera(), it.getDouble("m"), Side.entries.find { side -> side.name == it.optString("side") }, it.choice("measured", Measured.UNKNOWN)) }
+    val ahead = (json.getJSONArray("ahead").objects() + json.optJSONArray("trafficAhead")?.objects().orEmpty()).map { CameraAhead(it.camera(), it.getDouble("m"), Side.entries.find { side -> side.name == it.optString("side") }, it.choice("measured", Measured.UNKNOWN)) }
+        .sortedBy { it.distance }
     val state = WatchState(
         mode = json.choice("mode", Mode.DRIVING),
         fix = json.optJSONArray("fix")?.let { fix ->
             Fix(fix.getDouble(0), fix.getDouble(1), fix.getDouble(2), fix.getDouble(3).takeIf { it >= 0 }, timeMs = 0)
         },
         ahead = ahead,
-        around = json.optJSONArray("around")?.objects().orEmpty().map { it.camera() },
+        around = listOf("around", "trafficAround").flatMap { json.optJSONArray(it)?.objects().orEmpty() }.map { it.camera() },
         inSection = json.optBoolean("inSection") || json.has("sectionLimit"),
         sectionLimitKph = json.optionalInt("sectionLimit"),
         roadLimitKph = json.optionalInt("roadLimit"),
@@ -109,7 +117,7 @@ fun decodeSnapshot(line: String): Snapshot {
         signCameraOn = json.optBoolean("signCamera"),
         cameraCount = json.optInt("cameras"),
         hiddenCount = json.optionalInt("hidden"),
-        nearby = json.optJSONObject("nearby")?.camera(),
+        nearby = (json.optJSONObject("nearby") ?: json.optJSONObject("trafficNearby"))?.camera(),
         groupOnline = json.optBoolean("groupOnline"),
         updating = json.optBoolean("updating"),
         eventVersion = json.optInt("eventVersion"),

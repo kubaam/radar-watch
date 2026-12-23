@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -29,6 +30,7 @@ class GroupFeed(
     @Volatile private var closed = false
     @Volatile private var connection: HttpURLConnection? = null
     private val hurry = Semaphore(0)
+    private val unsent = ConcurrentLinkedQueue<Patrol>()
     private val sender = Executors.newSingleThreadExecutor()
 
     /** Where to continue after a dropout: nothing that is still believed may be lost. */
@@ -37,7 +39,13 @@ class GroupFeed(
 
     fun send(patrol: Patrol) = sender.execute {
         val sent = trySend(code.seal(patrol.encode()))
+        // A late report would look fresh, but that something is over stays true.
+        if (!sent && patrol.gone) unsent += patrol
         if (!closed) onSent(sent)
+    }
+
+    private fun sendUnsent() {
+        while (!closed) send(unsent.poll() ?: return)
     }
 
     /** What is being sent is still finished. */
@@ -108,6 +116,7 @@ class GroupFeed(
                 "open" -> {
                     onOpen()
                     onOnline(true)
+                    sendUnsent()
                 }
                 "message" -> {
                     since = json.getString("id")
