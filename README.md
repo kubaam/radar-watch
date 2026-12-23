@@ -82,6 +82,10 @@ Know a camera that is missing? Add it to OpenStreetMap as `highway=speed_camera`
 
 Warnings based on a database are legal in Czechia, jammers are not. Germany, Switzerland and France restrict or ban such warnings. The app points that out there but does not switch itself off. Check the law where you drive.
 
+## Licence
+
+The code is under [GPL-3.0](LICENSE): use it, change it, share it, and keep your version open under the same licence. The bundled camera and map data keep their own licences from the table above.
+
 ## Build
 
 Needs JDK 17 and Android SDK 34. Kotlin and Jetpack Compose.
