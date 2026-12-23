@@ -24,7 +24,13 @@ import java.util.Locale
 import kotlin.math.abs
 
 /** Plays the bundled Czech voice prompts back to back, lowering other audio meanwhile. */
-class Announcer(private val context: Context, private val volume: () -> Int, private val mode: () -> SoundMode) {
+class Announcer(
+    private val context: Context,
+    private val volume: () -> Int,
+    /** Plays from this phone even when a radio or headphones are connected to it. */
+    private val ownSpeaker: () -> Boolean = { false },
+    private val mode: () -> SoundMode,
+) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val thread = HandlerThread("announcer").apply { start() }
     private val handler = Handler(thread.looper)
@@ -94,6 +100,7 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
 
     /** Without a way to ask for the output of navigation prompts, any connected Bluetooth sound is taken for it. */
     private fun playsOverBluetooth(): Boolean {
+        if (ownSpeaker()) return false
         val outputs = if (Build.VERSION.SDK_INT >= 33) audio.getAudioDevicesForAttributes(ATTRIBUTES)
         else audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
         return outputs.any { it.type in BLUETOOTH_OUTPUTS }
@@ -119,6 +126,9 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
         try {
             track.write(pcm, 0, pcm.size)
             track.setVolume(volume() / 100f)
+            if (ownSpeaker()) {
+                track.preferredDevice = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).find { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            }
             track.play()
             val frames = pcm.size / 2
             val lengthMs = frames * 1000L / SAMPLE_RATE

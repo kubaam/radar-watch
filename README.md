@@ -73,7 +73,7 @@ The numbers cover only places **in the database**, and that is not complete: of 
 - **Battery:** GPS is off while parked, the phone waits for its motion sensor.
 - **Tunnels:** the position is estimated for up to 30 seconds without GPS.
 - **Root (Magisk)** is optional. It revives the app when Android kills it, scans Wi‑Fi more often and lets the dashcam start in the background.
-- **Two phones:** the one in the car warns and records, the other shows the map and controls it. They are linked by a code over the hotspot of the controlling phone, encrypted, so its Bluetooth stays free for the car radio. While driving, the dash phone sends a short Bluetooth LE signal; the other phone shows a notification and a Samsung routine can turn the hotspot on.
+- **Two phones:** the one in the car warns and records, the other shows the map and controls it. All sounds come from the speaker of the one in the car. They are linked by a code over the hotspot of the controlling phone, encrypted, so its Bluetooth stays free for the car radio. While driving, the dash phone sends a short Bluetooth LE signal; the other phone shows a notification and a Samsung routine can turn the hotspot on.
 - **Sounds:** every warning has its own. A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high.
 - **Dashcam** records 1080p at 30 fps and saves the last 1, 3 or 5 minutes on demand. Clips are saved to `Movies/RadarWatch`, since Android 11 with speed and position as subtitles.
 - **Updates** come from GitHub releases, are verified and installed only after parking.

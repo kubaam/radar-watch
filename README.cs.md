@@ -145,6 +145,8 @@ Telefony se spojí přes hotspot ovládacího telefonu, takže jeho Bluetooth z�
 3. Dash telefon jednou připojte k hotspotu ovládacího telefonu. Pak se připojuje sám a bere si z něj internet pro aktualizace i hlídky.
 4. Ať se hotspot zapíná sám (Samsung): Režimy a rutiny, nová rutina. Když: přijaté oznámení z Radar Watch s textem „Dash telefon je v dosahu“. Pak: zapnout Mobilní hotspot. Jako podmínku jde použít i připojení k rádiu přes Bluetooth. Vypínání nastavíte u hotspotu volbou, že se má vypnout, když není nic připojené.
 
+Všechny zvuky hraje dash telefon ze svého reproduktoru, i kdyby k němu bylo připojené rádio nebo sluchátka. Ovládací telefon zůstává potichu.
+
 Hotspot aplikace sama zapnout nesmí, Android to dovoluje jen systému. Dash telefon proto za jízdy vysílá krátký signál Bluetooth LE a ovládací telefon podle něj ukáže oznámení. Nic se nepáruje ani nepřipojuje a vysílané bajty se každou hodinu mění, cizí telefon z nich nic nepozná.
 
 Spojení je šifrované klíčem z kódu, funguje proto bezpečně i na hotspotu bez hesla. Heslo přesto nechte zapnuté, jinak vám cizí lidé budou brát data. Obě aplikace musí mít verzi 1.4.2 nebo novější. Propojení přes Bluetooth zůstává jako druhá možnost.

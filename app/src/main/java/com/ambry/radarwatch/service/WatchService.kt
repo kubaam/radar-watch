@@ -214,7 +214,11 @@ class WatchService : LifecycleService() {
         settings = Settings(this)
         db = CameraDb.get(this)
         updater = CameraUpdater(this)
-        announcer = Announcer(this, volume = { settings.volume }) { settings.sound }
+        announcer = Announcer(
+            this, volume = { settings.volume },
+            // The other phone has the car radio, the dash phone always speaks for itself.
+            ownSpeaker = { settings.linkAddress.isNotEmpty() },
+        ) { settings.sound }
         radio = RadioScanner(this) { maker, mac -> worker.post { onRadioHit(maker, mac) } }
         monitor = WifiMonitor(
             onHit = { maker, mac -> worker.post { onRadioHit(maker, mac) } },
