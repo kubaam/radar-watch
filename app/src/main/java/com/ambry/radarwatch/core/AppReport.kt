@@ -23,7 +23,8 @@ fun isEnforcementReport(text: String): Boolean = ENFORCEMENT.containsMatchIn(tex
 /** Navigation apps report cameras as well as patrols, and the two sound different. */
 fun isPolice(text: String): Boolean = Regex("polic|hlídk", RegexOption.IGNORE_CASE).containsMatchIn(text)
 
-private fun reportMeters(text: String): Double? = DISTANCE.find(text)?.let { match ->
+/** How far ahead the report says it is. */
+fun reportMeters(text: String): Double? = DISTANCE.find(text)?.let { match ->
     match.groupValues[1].replace(',', '.').toDouble() * if (match.groupValues[2].equals("km", ignoreCase = true)) 1_000 else 1
 }
 

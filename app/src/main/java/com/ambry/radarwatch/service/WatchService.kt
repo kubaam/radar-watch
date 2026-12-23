@@ -23,6 +23,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
@@ -56,6 +57,8 @@ import com.ambry.radarwatch.core.PatrolBoard
 import com.ambry.radarwatch.core.ReportFilter
 import com.ambry.radarwatch.core.RoadLimits
 import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.RadioSignatures
+import com.ambry.radarwatch.core.RoadAhead
 import com.ambry.radarwatch.core.SectionEvent
 import com.ambry.radarwatch.core.SectionTracker
 import com.ambry.radarwatch.core.SpeedCamera
@@ -65,6 +68,8 @@ import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.TripMeter
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.isPolice
+import com.ambry.radarwatch.core.oneForEachDevice
+import com.ambry.radarwatch.core.reportMeters
 import com.ambry.radarwatch.core.mayCaptureWifi
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.CameraDb
@@ -111,6 +116,17 @@ class WatchService : LifecycleService() {
     private lateinit var limits: RoadLimits
     private val speeding = SpeedingAlarm()
     private val trip = TripMeter()
+
+    /** [loaded] for the map, each device once although more databases know it. */
+    private var devices = emptyList<SpeedCamera>()
+
+    /** The hotspot has just appeared or taken over: an old connection would stay silent for a minute. */
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            worker.post { group?.reconnect() }
+        }
+    }
+    private val roadAhead by lazy { RoadAhead(roadsOf(this)) }
     private val hidePrompt = HidePrompt()
     private val patrols = PatrolBoard()
     private var group: GroupFeed? = null
@@ -266,6 +282,7 @@ class WatchService : LifecycleService() {
                 setSound(null, null) // The announcer speaks instead.
             },
         )
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
         ContextCompat.registerReceiver(
             this, carReceiver,
             IntentFilter(Intent.ACTION_POWER_CONNECTED).apply { addAction(BluetoothDevice.ACTION_ACL_CONNECTED) },
@@ -277,8 +294,34 @@ class WatchService : LifecycleService() {
         val (app, text) = report
         if (mode != Mode.DRIVING || !appReports.isNew(app, text, SystemClock.elapsedRealtime())) return
         event("$app: $text")
+        if (!placeReport(text)) return // Known from another source, which warns about it.
         if (isPolice(text)) announcer.say(Tone.PATROL, R.raw.v_patrol) else announcer.say(Tone.CAMERA, R.raw.v_reported)
         notifyAlert("$app: $text", null)
+    }
+
+    /**
+     * Puts what a navigation app reports on the map as well: the text says how far ahead it is. False when the driver is
+     * being warned about it already, because the group, another app or the databases know it too.
+     */
+    private fun placeReport(text: String): Boolean {
+        val meters = reportMeters(text)?.takeIf { it <= AlertEngine.AHEAD_METERS } ?: return true
+        val fix = lastFix?.takeIf { SystemClock.elapsedRealtime() - lastFixAt <= REPORT_MAX_AGE_MS } ?: return true
+        val at = roadAhead.placeAhead(fix, meters) ?: return true
+        val now = System.currentTimeMillis()
+        val patrol = Patrol(if (isPolice(text)) CameraKind.PATROL else CameraKind.REPORTED, at.lat, at.lon, now)
+        // The start of a section or of a zone says nothing about a camera that stands there now.
+        val known = WatchState.flow.value.ahead.map { it.camera }.find {
+            it.kind != CameraKind.SECTION && it.kind != CameraKind.ZONE &&
+                (it.kind == CameraKind.PATROL) == (patrol.kind == CameraKind.PATROL) &&
+                distanceMeters(it.lat, it.lon, at.lat, at.lon) < KNOWN_METERS
+        }
+        if (known != null) {
+            if (known.kind == CameraKind.PATROL) patrols.add(patrol.copy(lat = known.lat, lon = known.lon), now) // It is still there.
+            return false
+        }
+        patrols.add(patrol, now)
+        engine.alreadyTold(fix, patrol.toCamera())
+        return true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -324,6 +367,7 @@ class WatchService : LifecycleService() {
     override fun onDestroy() {
         running = null
         unregisterReceiver(carReceiver)
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         // The worker must be finished first, or it could start GPS again behind our back.
         worker.removeCallbacksAndMessages(null)
         thread.quitSafely()
@@ -592,19 +636,17 @@ class WatchService : LifecycleService() {
                 event(tr("Začátek úsekového měření", "Average-speed section starts"))
                 announcer.say(Tone.SECTION, R.raw.v_section_start)
             }
-            is SectionEvent.Ended -> {
-                val limit = change.limitKph?.let { " (limit $it)" }.orEmpty()
-                event(tr("Konec úseku, průměr ${change.averageKph.roundToInt()} km/h$limit", "Section ends, average ${change.averageKph.roundToInt()} km/h$limit"))
+            SectionEvent.Ended -> {
+                event(tr("Konec úseku", "Section ends"))
                 announcer.say(Tone.SECTION_END, R.raw.v_section_end)
             }
-            SectionEvent.AverageTooHigh -> announcer.say(Tone.SPEEDING, R.raw.v_average_high)
         }
-        if (tooFast && !section.watchesLimit(roadLimit)) announcer.say(Tone.SPEEDING, R.raw.v_slow_down)
+        if (tooFast) announcer.say(Tone.SPEEDING, R.raw.v_slow_down)
     }
 
     private fun watchCameras(fix: Fix) {
         val known = loaded + patrols.cameras(System.currentTimeMillis())
-        val ahead = engine.ahead(fix, known.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) })
+        val ahead = engine.ahead(fix, known.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) }, roadAhead)
         engine.onFix(fix, ahead, covered = section::covers)?.let(::alert)
         publish(ahead, hidePrompt.onFix(ahead, fix.timeMs))
     }
@@ -613,6 +655,7 @@ class WatchService : LifecycleService() {
         val center = loadedAt
         if (center != null && distanceMeters(center.first, center.second, fix.lat, fix.lon) < RELOAD_METERS) return
         loaded = db.near(fix.lat, fix.lon, LOAD_METERS)
+        devices = oneForEachDevice(loaded)
         loadedAt = fix.lat to fix.lon
     }
 
@@ -653,7 +696,7 @@ class WatchService : LifecycleService() {
         if (mode != Mode.DRIVING || now - (radioHits[mac] ?: -RADIO_COOLDOWN_MS) < RADIO_COOLDOWN_MS) return
         radioHits[mac] = now
         event(tr("Vysílač $maker v dosahu ($mac)", "$maker transmitter in range ($mac)"))
-        announcer.say(Tone.NOTICE, R.raw.v_radio)
+        announcer.say(if (RadioSignatures.isPolice(maker)) Tone.PATROL else Tone.NOTICE, R.raw.v_radio)
         notifyAlert(tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range"), null)
     }
 
@@ -759,16 +802,15 @@ class WatchService : LifecycleService() {
 
     private fun publish(ahead: List<CameraAhead> = emptyList(), nearby: SpeedCamera? = null) {
         val fix = lastFix
-        val around = if (fix == null) emptyList() else (loaded + patrols.cameras(System.currentTimeMillis())).filter {
+        val live = patrols.cameras(System.currentTimeMillis())
+        val around = if (fix == null) emptyList() else (if (live.isEmpty()) devices else oneForEachDevice(devices + live)).filter {
             distanceMeters(fix.lat, fix.lon, it.lat, it.lon) <= MAP_METERS
         }
         WatchState.flow.update {
             it.copy(
                 mode = mode, fix = fix, ahead = ahead, around = around, nearby = nearby,
                 gpsOff = !gpsEnabled(),
-                sectionAverageKph = section.averageKph, sectionLimitKph = section.limitKph,
-                sectionAdviceKph = section.adviceKph,
-                roadLimitKph = roadLimit,
+                inSection = section.isInside, sectionLimitKph = section.limitKph, roadLimitKph = roadLimit,
             )
         }
         val status = statusText() to WatchState.flow.value.dashcamRecording
@@ -863,6 +905,7 @@ class WatchService : LifecycleService() {
         private const val SCREEN_MS = 15_000L
         const val MAP_METERS = 10_000.0
         private const val INCIDENT_COOLDOWN_MS = 60_000L
+        private const val KNOWN_METERS = 200.0
         private const val RADIO_COOLDOWN_MS = 10 * 60_000L
 
         private fun legalWarning(country: String): String? = when (country) {

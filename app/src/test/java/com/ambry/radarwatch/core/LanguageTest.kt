@@ -26,7 +26,7 @@ class LanguageTest {
     @Test
     fun `the ride is told in English`() {
         Texts.english = true
-        assertEquals("Ride 210.5 km in 2 h 5 min, average 101 km/h, cameras: 3", TripSummary(210_460.0, 7_500_000, 3).text())
+        assertEquals("Ride 210.5 km in 2 h 5 min, cameras: 3", TripSummary(210_460.0, 7_500_000, 3).text())
     }
 
     @Test

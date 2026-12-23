@@ -49,7 +49,7 @@ Chybí v databázi radar, který znáte? Doplňte ho do [OpenStreetMap](https://
 | Kamera (volitelná, výchozí stav vypnuto) | Cedule „Měření rychlosti“, „Úsekové měření“, „Radar“ (čtení textu přímo v telefonu) | Doplněk, telefon musí být v držáku |
 | Skupina řidičů (volitelné) | Hlídky a radary, které právě nahlásil někdo se stejným kódem. Dorazí do několika sekund a platí hodinu | Tak dobrá, jak hlásí členové |
 | Waze a další navigace (volitelné) | Varování před hlídkou přečtené z obrazovky nebo z oznámení aplikací Waze, Mapy Google, Mapy.com, Radarbot, Sygic a TomTom AmiGO, i z druhého telefonu | Neověřeno se skutečnou navigací: záleží, zda varování zpřístupní jako text |
-| Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Gatsometer, Redflex, Tattile a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
+| Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Camea, Vitronic, Gatsometer, Sensys, Axon a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
 
 **Co telefon neumí:** zachytit samotný radarový paprsek (24 a 34 GHz) ani laser. Žádný telefon na to nemá přijímač. Mobilní hlídku mimo známé místo proto aplikace sama nepozná, může jen převzít hlášení od lidí, viz [Živé hlídky](#živé-hlídky).
 
@@ -59,7 +59,9 @@ Chybí v databázi radar, který znáte? Doplňte ho do [OpenStreetMap](https://
 
 **Z obrazovky navigace (jen verze full).** Waze ukazuje hlídky hlavně na obrazovce. Služba v Usnadnění přečte varování, vedle kterého je vzdálenost. Vidí jen vyjmenované navigace a nic neovládá. Navigace musí být vidět, stačí i rozdělená obrazovka. Android 13 a novější může zapnutí u aplikací mimo obchod odmítnout: v informacích o aplikaci pak v nabídce se třemi tečkami povolte omezená nastavení. S rootem se služba zapne sama.
 
-**Dva telefony.** Když Waze běží v hlavním telefonu, varování jde přes Bluetooth do dash telefonu a ten ho ohlásí.
+**Dva telefony.** Když Waze běží v hlavním telefonu, varování jde přes propojení do dash telefonu a ten ho ohlásí.
+
+**Místo na mapě.** Podle vzdálenosti v hlášení se hlídka ukáže na silnici před vámi. Co hlásí víc zdrojů, je na mapě jednou a ozve se jednou.
 
 **Proč ne přímo ze serverů Waze nebo Blitzer.de.** Web Waze stahování aplikacím odmítá (HTTP 403) a podmínky Blitzer.de zakazují jeho data bez svolení stahovat, předávat nebo zabudovat jinam. Otevřený zdroj živých hlídek pro ČR se najít nepodařilo.
 
@@ -72,7 +74,13 @@ Chybí v databázi radar, který znáte? Doplňte ho do [OpenStreetMap](https://
 | Funkční GPS (běžná jízda, jiný šum, rychlost ×1,4, dvojnásobná chyba polohy) | 45 006 | 0 |
 | Náhodné 8s výpadky GPS | 11 237 | 7 (0,06 %) |
 
-Čísla platí jen pro místa **v databázi**. Ta úplná není: z 21 měřených míst, která zveřejňuje město Most, jich OpenStreetMap a MapAtlas znaly tři. V nejistotě aplikace raději varuje, takže asi každé páté hlášení patří radaru na vedlejší silnici.
+Čísla platí jen pro místa **v databázi**. Ta úplná není: z 21 měřených míst, která zveřejňuje město Most, jich OpenStreetMap a MapAtlas znaly tři. V nejistotě aplikace raději varuje, takže asi každé šesté hlášení patří radaru na vedlejší silnici.
+
+## Který radar platí pro vás
+
+Aplikace zná silniční síť ČR a jde po ní od auta dopředu. Hlásí jen radary, ke kterým silnice vede, takže po odbočení radary z původní silnice utichnou. Mapa má ale chyby, proto se radar do 70 m nebo přímo před autem ohlásí vždy.
+
+Cedule ukazuje stranu silnice a směr měření. Data je neznají vždycky: v testu byla strana známá asi u třetiny průjezdů a směr asi u pětiny. Když směr jistý není, stojí tam „možná oba směry“.
 
 ## Limit silnice
 
@@ -92,7 +100,7 @@ Limity jsou v telefonu (`limits_cz.bin`, 11 MB), poloha se kvůli nim nikam nepo
 
 ## Úsekové měření
 
-Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí limit. Pak také ukáže, jakou rychlostí nejvýš jet, aby byl průměr na konci v limitu. Radu nedá, když nezná konec úseku nebo když by bylo nutné jet pod 60 % limitu. Úseky z OpenStreetMap mají přesný začátek i konec. MapAtlas zná jen jednotlivé brány, tam úsek ukončí další projetá brána.
+Aplikace ohlásí začátek a konec úseku, průměrnou rychlost nepočítá. Úseky z OpenStreetMap mají přesný začátek i konec. MapAtlas zná jen jednotlivé brány, tam úsek ukončí další projetá brána.
 
 ## Běh na pozadí
 
@@ -105,7 +113,7 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 - Zvuk má tři režimy: hlas, jen pípání, ticho. Při hovoru jen pípá. Do autorádia přes Bluetooth pošle nejdřív půl sekundy ticha, aby nespolklo začátek. V tichu varuje obrazovka a oznámení. Hlasitost jde snížit.
 - Radar se známým limitem může mlčet, dokud limit dodržujete. Kamery na semaforech a měřené úseky jdou vypnout.
 - Když radar na místě není, klepněte na „Není tu“. Tlačítko se ukáže 300 m před ním a zůstane 20 sekund. Skrytá místa jde v nastavení vrátit.
-- Po zaparkování zapíše do událostí délku, čas a průměrnou rychlost jízdy, bez míst a bez nejvyšší rychlosti.
+- Po zaparkování zapíše do událostí délku a čas jízdy, bez míst a bez rychlosti.
 - Hlídání jde zapnout i vypnout dlaždicí v rychlém nastavení telefonu.
 - Vlastní radary a skrytá místa jde uložit do souboru a načíst v jiném telefonu. Soubor obsahuje jejich polohu.
 - První varování přijde podle rychlosti, nebo vždy 300, 500, 700 či 1000 m předem.
@@ -114,6 +122,8 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 ## Mapa a internet
 
 Silnice a obce Česka jsou přímo v telefonu, mapa proto funguje bez internetu a nikdo nevidí, kudy jedete. Mezi měřeními GPS se posouvá plynule (30 snímků za sekundu, při stání se nepřekresluje). Měřítko se mění podle rychlosti a dvěma prsty.
+
+Panel s rychlostí roztáhnete tažením okraje, okno dashcamu přesunete prstem a zvětšíte dvěma prsty nebo za roh. V nastavení „Velikosti a rozložení“ je velikost panelu, ikon a silnic, dohled mapy, strana panelu, krytí okna, celá obrazovka a co všechno se na mapě ukáže.
 
 V nastavení jde zvolit zobrazení na výšku nebo na šířku, světlá mapa nebo barvy podle slunce, sever nahoře a podrobný podklad s lesy a vodou. Podklad se stahuje z `tile.openstreetmap.org`, takže ten server vidí, kudy jedete. V cizině se použije vždy, protože tam aplikace vlastní silnice nemá.
 
@@ -127,7 +137,7 @@ Přepínač „Využít root“:
 
 - nainstaluje hlídací skript `/data/adb/service.d/radar-watch.sh`, který aplikaci do 30 s oživí i po vynuceném ukončení,
 - udělí oprávnění a výjimku z úspory baterie,
-- hledá Wi‑Fi každých 10 s (bez rootu Android dovolí 4 hledání za 2 minuty),
+- hledá Wi‑Fi každých 5 s, připojený k hotspotu každých 10 s (bez rootu Android dovolí 4 hledání za 2 minuty),
 - umožní kameře běžet i po startu z pozadí,
 - zapne polohu jedním klepnutím,
 - volitelně zachytává veškerý provoz Wi‑Fi v monitor módu. Jen za jízdy a telefon je při tom odpojený od Wi‑Fi. Vyzkoušeno na POCO F1.

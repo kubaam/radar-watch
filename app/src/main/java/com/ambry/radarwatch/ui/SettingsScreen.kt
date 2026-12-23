@@ -66,6 +66,7 @@ internal fun SettingsScreen(
         WarningCard(options, actions)
         LiveCard(options, state, sources, link, actions, phone)
         DisplayCard(options, display, actions, phone)
+        LayoutCard(display, phone)
         DashcamCard(options, state, actions)
     }
     val second: @Composable () -> Unit = {
@@ -171,6 +172,44 @@ private fun LiveCard(options: Options, state: WatchState, sources: LiveSources?,
             }
         }
     }
+
+@Composable
+private fun LayoutCard(display: Display, phone: PhoneActions) = Card(tr("Velikosti a rozložení", "Sizes and layout")) {
+    Percent(
+        tr("Panel s rychlostí a tlačítky", "Panel with speed and buttons"), tr("Na šířku ho změníte i tažením jeho okraje u mapy", "In landscape you can also drag its edge next to the map"),
+        display.panelPercent, Display.PANEL_PERCENT,
+    ) { phone.setDisplay(display.copy(panelPercent = it)) }
+    Percent(
+        tr("Radary a hlídky na mapě", "Cameras and patrols on the map"), tr("Velikost ikon", "Size of the icons"),
+        display.iconPercent, Display.ICON_PERCENT,
+    ) { phone.setDisplay(display.copy(iconPercent = it)) }
+    Percent(
+        tr("Tloušťka silnic", "Width of roads"), tr("Silnější jsou vidět i zdálky", "Wider ones are easier to see from afar"),
+        display.roadPercent, Display.ROAD_PERCENT,
+    ) { phone.setDisplay(display.copy(roadPercent = it)) }
+    Percent(
+        tr("Dohled mapy", "Range of the map"), tr("Víc ukáže delší kus cesty, méně větší detail", "More shows a longer part of the way, less more detail"),
+        display.rangePercent, Display.RANGE_PERCENT,
+    ) { phone.setDisplay(display.copy(rangePercent = it)) }
+    Percent(
+        tr("Krytí okna dashcamu", "Opacity of the dashcam window"), tr("Méně nechá prosvítat mapu", "Less lets the map shine through"),
+        display.cameraOpacity, Display.CAMERA_OPACITY,
+    ) { phone.setDisplay(display.copy(cameraOpacity = it)) }
+    Option(tr("Panel vpravo", "Panel on the right"), tr("Jen na šířku, blíž k řidiči u telefonu vpravo od volantu nebo naopak", "Only in landscape, whichever side is closer to the driver"), display.panelRight) { phone.setDisplay(display.copy(panelRight = it)) }
+    Option(tr("Tlačítka Hlídka a Radar", "Patrol and Camera buttons"), tr("Bez nich zbude víc místa, hlásit jde dál z oznámení", "More room without them, reporting still works from the notification"), display.reportButtons) { phone.setDisplay(display.copy(reportButtons = it)) }
+    Option(tr("Strana a směr radaru", "Side and direction of the camera"), tr("Řádek na ceduli, třeba vpravo, měří váš směr", "A line on the sign, such as right, measures your way"), display.details) { phone.setDisplay(display.copy(details = it)) }
+    Option(tr("Radary mimo trasu", "Cameras off your way"), tr("Na mapě i ty, ke kterým nejedete", "Also those that you are not driving to"), display.otherCameras) { phone.setDisplay(display.copy(otherCameras = it)) }
+    Option(tr("Malé ulice", "Small streets"), tr("Bez nich je mapa ve městě čitelnější", "Without them the map is clearer in towns"), display.smallRoads) { phone.setDisplay(display.copy(smallRoads = it)) }
+    Option(tr("Celá obrazovka", "Full screen"), tr("Schová lišty telefonu, vrátíte je tažením od okraje", "Hides the bars of the phone, swipe from the edge to see them"), display.fullScreen) { phone.setDisplay(display.copy(fullScreen = it)) }
+    Option(tr("Nezhasínat za jízdy", "Stay on while driving"), tr("Jinak obrazovka zhasne podle telefonu, varuje zvuk", "Otherwise the screen goes dark like usual and the sound warns"), display.keepOn) { phone.setDisplay(display.copy(keepOn = it)) }
+    Option(tr("Názvy míst", "Names of places"), tr("Obce na mapě", "Towns on the map"), display.towns) { phone.setDisplay(display.copy(towns = it)) }
+    Option(tr("Kruhy vzdálenosti", "Distance rings"), tr("Měřítko kolem auta", "The scale around the car"), display.rings) { phone.setDisplay(display.copy(rings = it)) }
+    Labeled(
+        tr("Okno dashcamu", "Dashcam window"),
+        tr("Na mapě ho přesunete prstem, zvětšíte dvěma prsty nebo tažením za roh", "Move it on the map with a finger, resize it with two fingers or by its corner"), Modifier.padding(top = 10.dp),
+    )
+    TextButton({ phone.setDisplay(display.withDefaultLayout()) }) { Text(tr("Vrátit výchozí velikosti", "Reset the sizes"), color = SignWhite) }
+}
 
 @Composable
 private fun DisplayCard(options: Options, display: Display, actions: Actions, phone: PhoneActions) = Card(tr("Obrazovka a mapa", "Screen and map")) {

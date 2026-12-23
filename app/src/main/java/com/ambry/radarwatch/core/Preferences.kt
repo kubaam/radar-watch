@@ -17,7 +17,52 @@ data class Display(
     val autoZoom: Boolean = true,
     /** Tiles from openstreetmap.org under the roads, also in Czechia where the app has its own map. */
     val tiles: Boolean = false,
-)
+    /** Size of the panel with the speed and the buttons and of everything in it. */
+    val panelPercent: Int = 100,
+    /** In landscape on the right instead of on the left. */
+    val panelRight: Boolean = false,
+    /** Size of the cameras and patrols on the map. */
+    val iconPercent: Int = 100,
+    val towns: Boolean = true,
+    val rings: Boolean = true,
+    /** "Patrol here" and "Camera here". */
+    val reportButtons: Boolean = true,
+    /** Width of the live picture in dp and where it is, in thousandths of the free space from the left and from the top. */
+    val cameraWidth: Int = 232,
+    val cameraX: Int = 1_000,
+    val cameraY: Int = 280,
+    val cameraOpacity: Int = 100,
+    val roadPercent: Int = 100,
+    /** How far the map reaches compared with the usual. */
+    val rangePercent: Int = 100,
+    val smallRoads: Boolean = true,
+    /** Also cameras that are not on the way. */
+    val otherCameras: Boolean = true,
+    /** Side of the road and measured direction on the sign. */
+    val details: Boolean = true,
+    /** Without the bars of the system. */
+    val fullScreen: Boolean = false,
+    /** The screen does not go dark while driving. */
+    val keepOn: Boolean = true,
+) {
+    /** Everything back to where and how large it was, the rest stays. */
+    fun withDefaultLayout(): Display = Display().let {
+        copy(
+            panelPercent = it.panelPercent, panelRight = it.panelRight, iconPercent = it.iconPercent,
+            cameraWidth = it.cameraWidth, cameraX = it.cameraX, cameraY = it.cameraY, cameraOpacity = it.cameraOpacity,
+            roadPercent = it.roadPercent, rangePercent = it.rangePercent,
+        )
+    }
+
+    companion object {
+        val PANEL_PERCENT = 70..180
+        val ICON_PERCENT = 60..200
+        val CAMERA_WIDTH = 120..600
+        val CAMERA_OPACITY = 30..100
+        val ROAD_PERCENT = 50..200
+        val RANGE_PERCENT = 50..250
+    }
+}
 
 /** When the service lights the screen up and opens the app. */
 enum class ScreenMode { MANUAL, ALERT, DRIVE }

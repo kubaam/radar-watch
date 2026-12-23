@@ -3,8 +3,10 @@ package com.ambry.radarwatch.service
 import com.ambry.radarwatch.core.CameraAhead
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Fix
+import com.ambry.radarwatch.core.Measured
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.Side
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.distanceMeters
@@ -30,10 +32,9 @@ fun Snapshot.encode(): String = JSONObject().apply {
         put("fix", JSONArray(listOf(fix.lat, fix.lon, fix.speedMps, fix.bearing ?: -1.0)))
         put("around", JSONArray(state.around.filter { distanceMeters(fix.lat, fix.lon, it.lat, it.lon) < AROUND_METERS }.map { it.encode() }))
     }
-    put("ahead", JSONArray(state.ahead.map { it.camera.encode().put("m", it.distance) }))
-    put("average", state.sectionAverageKph)
+    put("ahead", JSONArray(state.ahead.map { it.camera.encode().put("m", it.distance).put("side", it.side?.name).put("measured", it.measured.name) }))
+    put("inSection", state.inSection)
     put("sectionLimit", state.sectionLimitKph)
-    put("sectionAdvice", state.sectionAdviceKph)
     put("roadLimit", state.roadLimitKph)
     put("gpsOff", state.gpsOff)
     put("signCamera", state.signCameraOn)
@@ -92,7 +93,7 @@ private fun SpeedCamera.encode() = JSONObject().apply {
  */
 fun decodeSnapshot(line: String): Snapshot {
     val json = JSONObject(line)
-    val ahead = json.getJSONArray("ahead").objects().map { CameraAhead(it.camera(), it.getDouble("m")) }
+    val ahead = json.getJSONArray("ahead").objects().map { CameraAhead(it.camera(), it.getDouble("m"), Side.entries.find { side -> side.name == it.optString("side") }, it.choice("measured", Measured.UNKNOWN)) }
     val state = WatchState(
         mode = json.choice("mode", Mode.DRIVING),
         fix = json.optJSONArray("fix")?.let { fix ->
@@ -100,9 +101,8 @@ fun decodeSnapshot(line: String): Snapshot {
         },
         ahead = ahead,
         around = json.optJSONArray("around")?.objects().orEmpty().map { it.camera() },
-        sectionAverageKph = if (json.has("average")) json.getDouble("average") else null,
+        inSection = json.optBoolean("inSection") || json.has("sectionLimit"),
         sectionLimitKph = json.optionalInt("sectionLimit"),
-        sectionAdviceKph = json.optionalInt("sectionAdvice"),
         roadLimitKph = json.optionalInt("roadLimit"),
         gpsOff = json.optBoolean("gpsOff"),
         signCameraOn = json.optBoolean("signCamera"),

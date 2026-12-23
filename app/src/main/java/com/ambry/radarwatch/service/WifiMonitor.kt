@@ -24,7 +24,7 @@ class WifiMonitor(private val onHit: (maker: String, mac: String) -> Unit, priva
                     when (line) {
                         "READY" -> Log.i(TAG, "Wi-Fi monitor running")
                         "UNSUPPORTED" -> onUnsupported()
-                        else -> RadioSignatures.matchFrame(line)?.let { (maker, mac) -> if (!seenOnce.add(mac)) onHit(maker, mac) }
+                        else -> if ("bad-fcs" !in line) RadioSignatures.matchFrame(line)?.let { (maker, mac) -> if (!seenOnce.add(mac)) onHit(maker, mac) }
                     }
                 }
             } catch (e: IOException) {

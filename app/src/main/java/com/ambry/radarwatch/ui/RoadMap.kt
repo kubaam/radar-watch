@@ -1,5 +1,7 @@
 package com.ambry.radarwatch.ui
 
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
@@ -60,6 +62,7 @@ import com.ambry.radarwatch.core.MapView
 import com.ambry.radarwatch.core.RoadCell
 import com.ambry.radarwatch.core.RoadFile
 import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.angleBetween
 import com.ambry.radarwatch.core.bearingDegrees
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.isSunUp
@@ -72,6 +75,7 @@ import com.ambry.radarwatch.data.roadsOf
 import com.ambry.radarwatch.service.WatchService
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -157,7 +161,7 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
 
     var pinch by rememberSaveable { mutableFloatStateOf(1f) }
     val scaling = rememberTransformableState { zoom, _, _ -> pinch = (pinch / zoom).coerceIn(0.4f, 6f) }
-    val wanted = ((if (display.autoZoom) metersAheadAt(fix.speedKph).toFloat() else 2_000f) * pinch)
+    val wanted = ((if (display.autoZoom) metersAheadAt(fix.speedKph).toFloat() else 2_000f) * pinch * display.rangePercent / 100)
         .coerceIn(500f, WatchService.MAP_METERS.toFloat())
 
     val motion = remember { MapMotion() }
@@ -214,7 +218,33 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
         val clear = height - with(density) { below.toPx() }
         val car = Offset(width / 2, if (display.headingUp) clear - with(density) { 44.dp.toPx() } else clear / 2)
         val visible = car.y - with(density) { above.toPx() }
-        val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND } }
+        val smooth = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
+        val matrix = remember { Matrix() }
+
+        // Thousands of lines are too much for every frame, so they are drawn aside once and the picture moves with the car.
+        var picture by remember { mutableStateOf<RoadPicture?>(null) }
+        val margin = with(density) { PICTURE_MARGIN.toPx() }
+        LaunchedEffect(cells, palette, width, height, car, visible, display.headingUp, display.roadPercent, display.smallRoads) {
+            if (picture != null) delay(120) // While the edge of the panel is dragged the size changes with every frame.
+            var shown: RoadPicture? = null
+            var spare: Bitmap? = null
+            while (true) {
+                val pose = motion.at(now())
+                if (pose != null) {
+                    val up = if (display.headingUp) pose.heading else 0.0
+                    val pxPerMeter = visible / scale[0]
+                    if (shown?.fits(pose.lat, pose.lon, up, pxPerMeter, margin / 2) != true) {
+                        val bitmap = spare ?: Bitmap.createBitmap((width + 2 * margin).toInt(), (height + 2 * margin).toInt(), Bitmap.Config.ARGB_8888)
+                        val next = RoadPicture(bitmap, pose.lat, pose.lon, up, pxPerMeter, car + Offset(margin, margin))
+                        withContext(Dispatchers.Default) { next.draw(cells.values, palette, density.density * display.roadPercent / 100, display.smallRoads) }
+                        spare = shown?.bitmap
+                        shown = next
+                        picture = next
+                    }
+                }
+                delay(50) // Also leaves the last frame time to finish with the spare picture.
+            }
+        }
 
         if (tiled) LaunchedEffect(fix, wanted, display.headingUp) {
             val view = MapView(fix.lat, fix.lon, if (display.headingUp) fix.bearing ?: 0.0 else 0.0, (visible / wanted).toDouble(), density.density.toDouble())
@@ -248,42 +278,60 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
                 }
             }
 
-            drawIntoCanvas { canvas ->
-                val native = canvas.nativeCanvas
-                val east = METERS_PER_DEGREE_NORTH * cos(pose.lat * PI / 180)
-                val margin = CELL_RADIUS * pxPerMeter
-                val shown = cells.values.filter { cell ->
-                    val at = place(cell.lat + CELL_LAT / 2, cell.lon + CELL_LON / 2)
-                    at.x in -margin..size.width + margin && at.y in -margin..size.height + margin
-                }
-                val thickness = sqrt(2_000 / metersAhead).coerceIn(0.6f, 1.7f) * density.density
-                for (kind in kindsAt(metersAhead) - 1 downTo 0) {
-                    paint.color = palette.roads[kind].toArgb()
-                    paint.strokeWidth = WIDTHS[kind] * thickness / pxPerMeter
-                    for (cell in shown) {
-                        val lines = cell.segments[kind]
-                        if (lines.isEmpty()) continue
-                        native.save()
-                        native.translate(car.x, car.y)
-                        native.rotate(-up.toFloat())
-                        native.scale(pxPerMeter, pxPerMeter)
-                        native.translate(((cell.lon - pose.lon) * east).toFloat(), ((pose.lat - cell.lat) * METERS_PER_DEGREE_NORTH).toFloat())
-                        native.drawLines(lines, paint)
-                        native.restore()
-                    }
-                }
+            picture?.let { roads ->
+                val at = place(roads.lat, roads.lon)
+                matrix.setTranslate(-roads.car.x, -roads.car.y)
+                matrix.postRotate((roads.up - up).toFloat())
+                matrix.postScale(pxPerMeter / roads.pxPerMeter, pxPerMeter / roads.pxPerMeter)
+                matrix.postTranslate(at.x, at.y)
+                drawIntoCanvas { it.nativeCanvas.drawBitmap(roads.bitmap, matrix, smooth) }
             }
 
-            drawLabels(measurer, places, palette, ::place)
-            drawScale(measurer, car, metersAhead, pxPerMeter, palette)
-            // Cameras ahead are drawn last so that they stay on top.
-            for (camera in cameras.sortedWith(compareBy({ it.id in ahead }, { it.limitKph != null }))) {
+            if (display.towns) drawLabels(measurer, places, palette, ::place)
+            if (display.rings) drawScale(measurer, car, metersAhead, pxPerMeter, palette)
+            // Patrols and cameras ahead are drawn last so that they stay on top.
+            for (camera in cameras.filter { display.otherCameras || it.id in ahead || it.kind == CameraKind.PATROL }.sortedWith(compareBy({ it.kind == CameraKind.PATROL }, { it.id in ahead }, { it.limitKph != null }))) {
                 val at = place(camera.lat, camera.lon)
-                if (at.x in 0f..size.width && at.y in 0f..size.height) drawCamera(measurer, camera, at, camera.id in ahead)
+                if (at.x in 0f..size.width && at.y in 0f..size.height) drawCamera(measurer, camera, at, camera.id in ahead, display.iconPercent / 100f)
             }
             rotate(if (display.headingUp) 0f else pose.heading.toFloat(), car) { drawCar(car) }
         }
         if (tiled) Box(Modifier.fillMaxSize().padding(bottom = below)) { Attribution() }
+    }
+}
+
+private val PICTURE_MARGIN = 72.dp
+
+/** Roads as seen from one place, with the car at [car]. */
+private class RoadPicture(val bitmap: Bitmap, val lat: Double, val lon: Double, val up: Double, val pxPerMeter: Float, val car: Offset) {
+    fun fits(lat: Double, lon: Double, up: Double, pxPerMeter: Float, slack: Float): Boolean =
+        distanceMeters(this.lat, this.lon, lat, lon) * pxPerMeter < slack && angleBetween(this.up, up) < 5 && pxPerMeter / this.pxPerMeter in 0.92f..1.08f
+
+    fun draw(cells: Collection<RoadCell>, palette: MapPalette, density: Float, smallRoads: Boolean) {
+        bitmap.eraseColor(android.graphics.Color.TRANSPARENT)
+        val canvas = android.graphics.Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+        val metersAhead = car.y / pxPerMeter
+        val reach = hypot(bitmap.width.toFloat(), bitmap.height.toFloat()) / pxPerMeter + CELL_RADIUS
+        val shown = cells.filter { distanceMeters(lat, lon, it.lat + CELL_LAT / 2, it.lon + CELL_LON / 2) < reach }
+        val thickness = sqrt(2_000 / metersAhead).coerceIn(0.6f, 1.7f) * density
+        val east = METERS_PER_DEGREE_NORTH * cos(lat * PI / 180)
+        val kinds = if (smallRoads) kindsAt(metersAhead) else minOf(kindsAt(metersAhead), RoadFile.KINDS - 1)
+        for (kind in kinds - 1 downTo 0) {
+            paint.color = palette.roads[kind].toArgb()
+            paint.strokeWidth = WIDTHS[kind] * thickness / pxPerMeter
+            for (cell in shown) {
+                val lines = cell.segments[kind]
+                if (lines.isEmpty()) continue
+                canvas.save()
+                canvas.translate(car.x, car.y)
+                canvas.rotate(-up.toFloat())
+                canvas.scale(pxPerMeter, pxPerMeter)
+                canvas.translate(((cell.lon - lon) * east).toFloat(), ((lat - cell.lat) * METERS_PER_DEGREE_NORTH).toFloat())
+                canvas.drawLines(lines, paint)
+                canvas.restore()
+            }
+        }
     }
 }
 
@@ -333,12 +381,10 @@ private fun DrawScope.drawCar(car: Offset) {
     drawPath(arrow, SignWhite, style = Stroke(3.dp.toPx()))
 }
 
-private fun DrawScope.drawCamera(measurer: TextMeasurer, camera: SpeedCamera, at: Offset, ahead: Boolean) {
-    val radius = (if (ahead) 18.dp else 10.dp).toPx()
-    if (ahead) drawCircle(SignRed.copy(alpha = 0.25f), radius * 1.7f, at)
-    drawCircle(SignWhite, radius, at)
-    drawCircle(SignRed.copy(alpha = if (ahead) 1f else 0.75f), radius * 0.86f, at, style = Stroke(radius * 0.28f))
-    if (!ahead) return
-    val text = measurer.measure(if (camera.kind == CameraKind.PATROL) "P" else camera.limitKph?.toString() ?: "?", TextStyle(Color.Black, 13.sp, FontWeight.Bold))
-    drawText(text, topLeft = Offset(at.x - text.size.width / 2f, at.y - text.size.height / 2f))
+private fun DrawScope.drawCamera(measurer: TextMeasurer, camera: SpeedCamera, at: Offset, ahead: Boolean, scale: Float) {
+    // A patrol matters even beside the road, because it moves.
+    val radius = (if (ahead) 19.dp else if (camera.kind == CameraKind.PATROL) 15.dp else 11.dp).toPx() * scale
+    if (ahead) drawCircle((if (camera.kind == CameraKind.PATROL) SignBlue else SignRed).copy(alpha = 0.3f), radius * 1.7f, at)
+    val limit = camera.limitKph
+    if (ahead && limit != null) drawLimit(measurer, camera.kind, limit, at, radius) else drawKind(camera.kind, at, radius)
 }

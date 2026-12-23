@@ -1,14 +1,11 @@
 package com.ambry.radarwatch.core
 
 import java.util.Locale
-import kotlin.math.roundToInt
 
 data class TripSummary(val meters: Double, val durationMs: Long, val cameras: Int) {
     fun text(): String {
-        val average = (meters / durationMs * 3_600).roundToInt()
         return buildString {
             append(tr("Jízda ${"%.1f".format(Locale.ROOT, meters / 1_000).replace('.', ',')} km za ${duration(durationMs / 60_000)}", "Ride ${"%.1f".format(Locale.ROOT, meters / 1_000)} km in ${duration(durationMs / 60_000)}"))
-            append(tr(", průměr $average km/h", ", average $average km/h"))
             if (cameras > 0) append(tr(", radarů $cameras", ", cameras: $cameras"))
         }
     }

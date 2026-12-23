@@ -16,7 +16,7 @@ class TripMeterTest {
     }
 
     @Test
-    fun `distance, time and average`() {
+    fun `distance and time`() {
         drive(1, 20.0)
         drive(100, 20.0)
         drive(60, 0.0) // Traffic lights count into the time.
@@ -25,7 +25,7 @@ class TripMeterTest {
         val trip = meter.finish()!!
         assertEquals(5_000.0, trip.meters, 60.0)
         assertEquals(260_000L, trip.durationMs)
-        assertEquals("Jízda 5,0 km za 4 min, průměr 69 km/h", trip.text())
+        assertEquals("Jízda 5,0 km za 4 min", trip.text())
     }
 
     @Test
@@ -71,6 +71,6 @@ class TripMeterTest {
 
     @Test
     fun `long trips are told in hours`() {
-        assertEquals("Jízda 210,5 km za 2 h 5 min, průměr 101 km/h, radarů 3", TripSummary(210_460.0, 7_500_000, 3).text())
+        assertEquals("Jízda 210,5 km za 2 h 5 min, radarů 3", TripSummary(210_460.0, 7_500_000, 3).text())
     }
 }

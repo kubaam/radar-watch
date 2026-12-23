@@ -12,10 +12,9 @@ data class WatchState(
     val fix: Fix? = null,
     val ahead: List<CameraAhead> = emptyList(),
     val around: List<SpeedCamera> = emptyList(),
-    val sectionAverageKph: Double? = null,
+    /** Speed is being measured until the end of an average-speed section. */
+    val inSection: Boolean = false,
     val sectionLimitKph: Int? = null,
-    /** See [com.ambry.radarwatch.core.SectionTracker.adviceKph]. */
-    val sectionAdviceKph: Int? = null,
     /** Limit of the road under the car, null when the map does not know it. */
     val roadLimitKph: Int? = null,
     /** Location is switched off in the phone, so nothing can be watched. */

@@ -10,6 +10,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -49,7 +51,7 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         @Suppress("DEPRECATION") // No replacement exists; Android just limits how often it works.
         override fun run() {
             if (!scanAsRoot()) wifi.startScan()
-            handler.postDelayed(this, WIFI_PERIOD_MS)
+            handler.postDelayed(this, if (rootScanner != null && !onWifi()) ROOT_PERIOD_MS else WIFI_PERIOD_MS)
         }
     }
 
@@ -58,11 +60,16 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         override fun run() {
             stopBle()
             if (bluetooth?.isEnabled == true) {
-                val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
+                val settings = ScanSettings.Builder().setScanMode(if (rootScanner != null) ScanSettings.SCAN_MODE_LOW_LATENCY else ScanSettings.SCAN_MODE_BALANCED).build()
                 bluetooth.bluetoothLeScanner?.startScan(anyDevice(), settings, bleCallback)
             }
             handler.postDelayed(this, BLE_PERIOD_MS)
         }
+    }
+
+    /** Scanning takes the radio away from the hotspot, which the link and the live patrols come through. */
+    private fun onWifi(): Boolean = context.getSystemService(ConnectivityManager::class.java).run {
+        getNetworkCapabilities(activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
     }
 
     private fun stopBle() {
@@ -121,6 +128,8 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
 
     private companion object {
         const val TAG = "RadarWatch"
+        /** Root is not held back by the system; one scan takes about four seconds. */
+        const val ROOT_PERIOD_MS = 5_000L
         const val WIFI_PERIOD_MS = 10_000L
         const val BLE_PERIOD_MS = 5 * 60_000L
     }

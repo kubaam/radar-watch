@@ -62,6 +62,23 @@ class Settings(context: Context) {
     private var headingUp by flag(true)
     private var autoZoom by flag(true)
     private var tiles by flag(false)
+    private var panelPercent by number(100)
+    private var panelRight by flag(false)
+    private var iconPercent by number(100)
+    private var towns by flag(true)
+    private var rings by flag(true)
+    private var reportButtons by flag(true)
+    private var cameraWidth by number(232)
+    private var cameraX by number(1_000)
+    private var cameraY by number(280)
+    private var cameraOpacity by number(100)
+    private var roadPercent by number(100)
+    private var rangePercent by number(100)
+    private var smallRoads by flag(true)
+    private var otherCameras by flag(true)
+    private var details by flag(true)
+    private var fullScreen by flag(false)
+    private var keepOn by flag(true)
 
     var display: Display
         get() = Display(
@@ -69,6 +86,10 @@ class Settings(context: Context) {
             Turn.entries.find { it.name == turnName } ?: Turn.AUTO,
             MapColors.entries.find { it.name == colorsName } ?: MapColors.DARK,
             headingUp, autoZoom, tiles,
+            panelPercent.coerceIn(Display.PANEL_PERCENT), panelRight, iconPercent.coerceIn(Display.ICON_PERCENT), towns, rings, reportButtons,
+            cameraWidth.coerceIn(Display.CAMERA_WIDTH), cameraX.coerceIn(0, 1_000), cameraY.coerceIn(0, 1_000),
+            cameraOpacity.coerceIn(Display.CAMERA_OPACITY), roadPercent.coerceIn(Display.ROAD_PERCENT), rangePercent.coerceIn(Display.RANGE_PERCENT),
+            smallRoads, otherCameras, details, fullScreen, keepOn,
         )
         set(value) {
             languageName = value.language.name
@@ -77,6 +98,23 @@ class Settings(context: Context) {
             headingUp = value.headingUp
             autoZoom = value.autoZoom
             tiles = value.tiles
+            panelPercent = value.panelPercent
+            panelRight = value.panelRight
+            iconPercent = value.iconPercent
+            towns = value.towns
+            rings = value.rings
+            reportButtons = value.reportButtons
+            cameraWidth = value.cameraWidth
+            cameraX = value.cameraX
+            cameraY = value.cameraY
+            cameraOpacity = value.cameraOpacity
+            roadPercent = value.roadPercent
+            rangePercent = value.rangePercent
+            smallRoads = value.smallRoads
+            otherCameras = value.otherCameras
+            details = value.details
+            fullScreen = value.fullScreen
+            keepOn = value.keepOn
             applyLanguage()
         }
 

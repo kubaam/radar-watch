@@ -3,7 +3,32 @@ package com.ambry.radarwatch.core
 import kotlin.math.PI
 import kotlin.math.sin
 
-data class CameraAhead(val camera: SpeedCamera, val distance: Double)
+data class CameraAhead(
+    val camera: SpeedCamera,
+    val distance: Double,
+    /** Where it stands as seen by the driver, null when that is not known. */
+    val side: Side? = null,
+    val measured: Measured = Measured.UNKNOWN,
+)
+
+/** Which traffic a camera measures. */
+enum class Measured {
+    UNKNOWN, THIS_WAY, BOTH_WAYS;
+
+    companion object {
+        /** Several records may describe one device, and only some of them know the direction. */
+        fun of(camera: SpeedCamera, heading: Double, known: Collection<SpeedCamera>): Measured {
+            val sure = known.filter {
+                it.travelDeg != null && !it.eitherWay && it.isSameDeviceAs(camera)
+            }
+            return when {
+                sure.none { it.measures(heading) } -> UNKNOWN
+                sure.any { it.measures((heading + 180) % 360) && !it.measures(heading) } -> BOTH_WAYS
+                else -> THIS_WAY
+            }
+        }
+    }
+}
 
 data class CameraAlert(val camera: SpeedCamera, val distance: Double, val stage: Stage, val speeding: Boolean) {
     enum class Stage { FAR, NEAR }
@@ -18,13 +43,16 @@ class AlertEngine {
     /** Distance of the first warning; 0 leaves it to the speed. */
     var warnMeters = 0
 
-    fun ahead(fix: Fix, cameras: Collection<SpeedCamera>): List<CameraAhead> {
+    /** Every device once. With [roads] only those that the road under the car leads to, and with their side. */
+    fun ahead(fix: Fix, cameras: Collection<SpeedCamera>, roads: RoadAhead? = null): List<CameraAhead> {
         val heading = fix.bearing ?: return emptyList()
-        return cameras.mapNotNull { camera ->
+        val ahead = cameras.mapNotNull { camera ->
             val distance = distanceMeters(fix.lat, fix.lon, camera.lat, camera.lon)
             if (distance > AHEAD_METERS || !isAhead(fix, heading, camera, distance)) null
-            else CameraAhead(camera, distance)
+            else CameraAhead(camera, distance, measured = Measured.of(camera, heading, cameras))
         }.sortedBy { it.distance }
+        val reached = roads?.reach(fix, ahead.map { it.camera }) ?: return joined(ahead)
+        return joined(ahead.filter { it.camera in reached || isInFront(fix, heading, it) }.map { it.copy(side = reached[it.camera]?.side) })
     }
 
     /**
@@ -39,7 +67,7 @@ class AlertEngine {
         if (fix.speedKph < MIN_SPEED_KPH) return null
         val heading = fix.bearing ?: return null
         val near = nearMeters(fix.speedMps)
-        val lead = if (warnMeters > 0) maxOf(warnMeters.toDouble(), near) else leadMeters(fix.speedMps)
+        val lead = lead(fix)
         for ((camera, distance) in ahead) {
             if (distance > lead) break
             if (covered(camera)) continue
@@ -61,6 +89,23 @@ class AlertEngine {
             }
         }
         return null
+    }
+
+    private fun lead(fix: Fix) =
+        if (warnMeters > 0) maxOf(warnMeters.toDouble(), nearMeters(fix.speedMps)) else leadMeters(fix.speedMps)
+
+    /** The driver has just heard about [camera] in another way, so it is announced again only from close by. */
+    fun alreadyTold(fix: Fix, camera: SpeedCamera) {
+        val distance = distanceMeters(fix.lat, fix.lon, camera.lat, camera.lon)
+        if (distance > lead(fix)) return
+        val stage = if (distance <= nearMeters(fix.speedMps)) CameraAlert.Stage.NEAR else CameraAlert.Stage.FAR
+        warned += Warned(camera, fix.bearing ?: return, stage, fix.timeMs)
+    }
+
+    /** Right in front of the car nothing is left to the map, which has mistakes: a missed camera is worse than a needless warning. */
+    private fun isInFront(fix: Fix, heading: Double, next: CameraAhead): Boolean {
+        val offAxis = angleBetween(heading, bearingDegrees(fix.lat, fix.lon, next.camera.lat, next.camera.lon))
+        return next.distance < AROUND_METERS || (next.distance <= nearMeters(fix.speedMps) && next.distance * sin(offAxis * PI / 180) < FRONT_METERS)
     }
 
     private fun isAhead(fix: Fix, heading: Double, camera: SpeedCamera, distance: Double): Boolean {
@@ -87,6 +132,8 @@ class AlertEngine {
         private const val ESTIMATED_CONE_DEGREES = 75.0
         private const val CORRIDOR_METERS = 40.0
         private const val ROAD_METERS = 25.0
+        private const val FRONT_METERS = 30.0
+        private const val AROUND_METERS = 70.0
         private const val SAME_PLACE_METERS = 120.0
         private const val FORGET_METERS = 2_500.0
         private const val FORGET_MS = 10 * 60_000L

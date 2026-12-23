@@ -66,7 +66,7 @@ class PatrolBoard {
 
     companion object {
         const val LIFE_MS = 60 * 60_000L
-        private const val SAME_PLACE_METERS = 150.0
+        private const val SAME_PLACE_METERS = 120.0
         private const val MAX_PATROLS = 200
     }
 }

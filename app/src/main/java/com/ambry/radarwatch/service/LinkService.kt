@@ -491,7 +491,7 @@ class LinkService : Service() {
         private const val ANNOUNCE_AGAIN_MS = 2 * 60_000L
         private const val MAX_ANNOUNCEMENTS = 3
         private val EVERYBODY = InetAddress.getByAddress(ByteArray(4) { -1 })
-        private const val FORWARD_MS = 2_000L
+        private const val FORWARD_MS = 500L
         private const val GONE_AFTER_MS = 45_000L
         private const val NAME = "name"
         private const val VALUE = "value"

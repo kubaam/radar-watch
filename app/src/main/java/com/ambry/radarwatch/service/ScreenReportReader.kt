@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
@@ -17,20 +19,35 @@ import com.ambry.radarwatch.core.screenReport
  */
 class ScreenReportReader : AccessibilityService() {
     private var lastReadMs = 0L
+    private val handler = Handler(Looper.getMainLooper())
+    private val readLater = Runnable(::read)
+    private var waiting = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastReadMs < PERIOD_MS) return
-        lastReadMs = now
+        val wait = lastReadMs + PERIOD_MS - SystemClock.elapsedRealtime()
+        if (wait <= 0) read()
+        // The warning may be the last thing that changes for a while, so it must not get lost.
+        else if (!waiting) waiting = handler.postDelayed(readLater, wait)
+    }
+
+    private fun read() {
+        handler.removeCallbacks(readLater)
+        waiting = false
         // Goes through all windows, so that split screen works as well.
         for (window in windows) {
             val root = window.root ?: continue
             val app = REPORTING_APPS[root.packageName?.toString()] ?: continue
             screenReport(texts(root))?.let { AppReportListener.reports.tryEmit(app to it) }
         }
+        lastReadMs = SystemClock.elapsedRealtime() // Counted from the end, so that a slow phone still rests in between.
     }
 
     override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        handler.removeCallbacks(readLater)
+        super.onDestroy()
+    }
 
     /** Texts in reading order. The limit protects from maps that describe every street. */
     private fun texts(root: AccessibilityNodeInfo): List<String> {
@@ -47,7 +64,7 @@ class ScreenReportReader : AccessibilityService() {
     }
 
     companion object {
-        private const val PERIOD_MS = 700L
+        private const val PERIOD_MS = 300L
         private const val MAX_NODES = 500
 
         fun isOn(context: Context): Boolean {

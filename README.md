@@ -20,7 +20,8 @@ No account, no ads, no Google services. Camera warnings work offline.
 
 - **Set once, forget.** Wakes up when you drive off, sleeps when you park, survives a reboot.
 - **0 of 45,006 simulated passes missed.** Every known camera in Czechia, driven along real roads with working, noisy GPS. This covers cameras in the database, which is not complete.
-- **Average-speed sections.** Shows your average and the highest speed that still gets you under the limit.
+- **Average-speed sections.** Tells you where one starts and ends.
+- **Only your road.** Follows the road network from the car, so after a turn the cameras of the old road fall silent. Shows the side of the road and the measured direction where the data know them.
 - **Live patrols for your group.** One tap warns everyone with the same code within seconds, end-to-end encrypted over [ntfy.sh](https://ntfy.sh).
 - **Dashcam.** Keeps the last minutes and saves them after an impact or hard braking.
 - **Private.** Cameras, limits and the map of Czechia are stored in the phone, nothing is fetched on the way unless you turn on the detailed background.
@@ -52,7 +53,7 @@ Then allow location all the time and tap “Start watching”. Both files share 
 | Driver group (optional) | Patrols and cameras just reported by somebody with the same code, valid for an hour | As good as the members |
 | Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic and TomTom AmiGO, read from notifications or from the screen (full APK only) | Not verified with the real apps |
 | Rear camera (optional) | Czech speed check signs, read on the device | Extra, needs a phone mount |
-| Wi‑Fi and Bluetooth | Transmitters of Jenoptik, Gatsometer, Redflex, Tattile and others by MAC address | Catches few |
+| Wi‑Fi and Bluetooth | Transmitters of Jenoptik, Camea, Vitronic, Gatsometer, Sensys, Axon and others by MAC address | Catches few |
 
 No phone can detect the radar beam (24 and 34 GHz) or a laser; it has no receiver for them. The app does not download data from Waze or Blitzer.de: the first refuses it and the terms of the second forbid it.
 
@@ -65,7 +66,7 @@ No phone can detect the radar beam (24 and 34 GHz) or a laser; it has no receive
 | Working GPS (normal drive, other noise, 1.4× speed, double position error) | 45,006 | 0 |
 | Random 8 s GPS outages | 11,237 | 7 (0.06 %) |
 
-The numbers cover only places **in the database**, and that is not complete: of 21 places published by the city of Most, OpenStreetMap and MapAtlas knew three. When in doubt the app warns, so about every fifth alert belongs to a camera on a side road.
+The numbers cover only places **in the database**, and that is not complete: of 21 places published by the city of Most, OpenStreetMap and MapAtlas knew three. When in doubt the app warns, so about every sixth alert belongs to a camera on a side road.
 
 ## Good to know
 
@@ -76,6 +77,7 @@ The numbers cover only places **in the database**, and that is not complete: of 
 - **Two phones:** the one in the car warns and records, the other shows the map and controls it. All sounds come from the speaker of the one in the car. They are linked by a code over the hotspot of the controlling phone, encrypted, so its Bluetooth stays free for the car radio. While driving, the dash phone sends a short Bluetooth LE signal; the other phone shows a notification and a Samsung routine can turn the hotspot on.
 - **Sounds:** every warning has its own. A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high.
 - **Dashcam** records 1080p at 30 fps and saves the last 1, 3 or 5 minutes on demand. Clips are saved to `Movies/RadarWatch`, since Android 11 with speed and position as subtitles.
+- **Layout:** drag the edge of the panel, move and resize the dashcam window with your fingers, and set the size of icons and roads, the range of the map, the side of the panel and what is shown.
 - **Updates** come from GitHub releases, are verified and installed only after parking.
 
 ## Data

@@ -6,17 +6,25 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -37,18 +45,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -57,19 +70,25 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ambry.radarwatch.core.AlertEngine
+import com.ambry.radarwatch.core.CameraAhead
+import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Fix
+import com.ambry.radarwatch.core.Measured
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.Side
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.isNewer
+import com.ambry.radarwatch.core.isSameDeviceAs
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.DashcamPreview
 import com.ambry.radarwatch.service.Mode
@@ -165,7 +184,7 @@ fun WatchScreen(
 
     // Without sound the picture is all the driver has, so the screen must not go dark.
     val view = LocalView.current
-    SideEffect { view.keepScreenOn = state.mode == Mode.DRIVING }
+    SideEffect { view.keepScreenOn = state.mode == Mode.DRIVING && display.keepOn }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Asphalt, surface = Asphalt, primary = SignBlue)) {
         Box(Modifier.fillMaxSize().background(Asphalt)) {
@@ -188,16 +207,21 @@ private fun DriveScreen(
     var lastFix by remember { mutableStateOf<Fix?>(null) }
     SideEffect { state.fix?.let { lastFix = it } }
     val fix = state.fix ?: lastFix?.copy(speedMps = 0.0)
-    val ahead = state.ahead.map { it.camera.id }.toSet()
+    val ahead = remember(state.around, state.ahead) {
+        state.around.filter { shown -> state.ahead.any { shown.isSameDeviceAs(it.camera) } }.map { it.id }.toSet()
+    }
     val safe = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+    val showCamera = options.dashcam && options.dashcamPreview && !link.controller
+    // More would not fit across the screen.
+    val scale = minOf(display.panelPercent / 100f, LocalConfiguration.current.screenWidthDp / PORTRAIT_WIDTH)
     val notes: @Composable () -> Unit = {
         if (link.controller && !link.connected) Note(tr("Dash telefon není v dosahu.", "The dash phone is out of range."))
         state.legalWarning?.let { Note(it) }
         message?.let { Note(it) }
         update.ready?.let { ready ->
-            if (state.mode != Mode.DRIVING) BigButton(tr("Nainstalovat verzi $ready", "Install version $ready"), SignBlue, Modifier.fillMaxWidth(), !update.busy, phone.installUpdate)
+            if (state.mode != Mode.DRIVING) BigButton(tr("Nainstalovat verzi $ready", "Install version $ready"), SignBlue, Modifier.fillMaxWidth(), !update.busy, onClick = phone.installUpdate)
         }
-        if (state.gpsOff) BigButton(tr("Zapnout polohu", "Turn location on"), SignBlue, Modifier.fillMaxWidth(), true, actions.switchLocationOn)
+        if (state.gpsOff) BigButton(tr("Zapnout polohu", "Turn location on"), SignBlue, Modifier.fillMaxWidth(), true, onClick = actions.switchLocationOn)
         if (options.watching && !options.backgroundLocation) {
             Note(tr("Aby hlídání přežilo restart telefonu, povolte polohu „Vždy“.", "Allow location “All the time” so that watching survives a restart."))
             TextButton(onClick = actions.openAppSettings) { Text(tr("Otevřít nastavení aplikace", "Open app settings"), color = SignWhite) }
@@ -205,33 +229,61 @@ private fun DriveScreen(
     }
 
     if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-        Row(Modifier.fillMaxSize()) {
-            Column(safe.weight(0.42f).fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SignBoard(state)
-                    notes()
+        val panelSide = if (display.panelRight) WindowInsetsSides.End else WindowInsetsSides.Start
+        val mapSide = if (display.panelRight) WindowInsetsSides.Start else WindowInsetsSides.End
+        var percent by remember(display.panelPercent) { mutableFloatStateOf(display.panelPercent.toFloat()) }
+        val height = LocalConfiguration.current.screenHeightDp
+        val panel: @Composable () -> Unit = {
+            Column(
+                Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(panelSide + WindowInsetsSides.Vertical))
+                    .padding(8.dp).width(PANEL_WIDTH * (percent / 100)),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // A wide panel on a low screen would not fit if everything grew with it.
+                Scaled(minOf(percent / 100, height / PANEL_HEIGHT)) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SignBoard(state, display.details, compact = true)
+                        notes()
+                    }
+                    Speed(state, openSettings, compact = true)
+                    DriveButtons(options, state, link, actions, display.reportButtons, compact = true)
                 }
-                Speed(state, openSettings)
-                DriveButtons(options, state, link, actions, Modifier.height(48.dp))
             }
-            Box(Modifier.weight(0.58f).fillMaxHeight()) {
+        }
+        val map: @Composable RowScope.() -> Unit = {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
                 MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = 24.dp, below = 0.dp)
-                Column(safe.align(Alignment.TopEnd).padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.End) {
+                DashcamWindow(state, showCamera, display, phone, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)))
+                Column(
+                    Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)).padding(10.dp),
+                    Arrangement.spacedBy(10.dp), Alignment.End) {
                     AbsentButton(state, actions)
-                    DashcamWindow(state, options.dashcam && options.dashcamPreview && !link.controller)
                 }
+                PanelEdge(
+                    Modifier.align(if (display.panelRight) Alignment.CenterEnd else Alignment.CenterStart),
+                    onDrag = { moved ->
+                        val change = moved / PANEL_WIDTH.value * 100
+                        percent = (percent + if (display.panelRight) -change else change).coerceIn(Display.PANEL_PERCENT.first.toFloat(), Display.PANEL_PERCENT.last.toFloat())
+                    },
+                    onEnd = { phone.setDisplay(display.copy(panelPercent = percent.roundToInt())) },
+                )
             }
+        }
+        Row(Modifier.fillMaxSize()) {
+            if (!display.panelRight) panel()
+            map()
+            if (display.panelRight) panel()
         }
     } else {
         var panel by remember { mutableStateOf(0) }
         Box(Modifier.fillMaxSize()) {
             val below = with(LocalDensity.current) { panel.toDp() }
-            MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = SIGN_HEIGHT, below = below)
+            MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = SIGN_HEIGHT * scale, below = below)
+            DashcamWindow(state, showCamera, display, phone, safe.padding(top = SIGN_HEIGHT * scale - 24.dp, bottom = below))
             Column(safe.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SignBoard(state)
+                Scaled(scale) { SignBoard(state, display.details) }
                 AbsentButton(state, actions)
                 notes()
-                DashcamWindow(state, options.dashcam && options.dashcamPreview && !link.controller)
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { panel = it.height }
@@ -239,11 +291,42 @@ private fun DriveScreen(
                     .windowInsetsPadding(WindowInsets.safeDrawing.bottomOnly()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Speed(state, openSettings)
-                DriveButtons(options, state, link, actions, Modifier)
+                Scaled(scale) {
+                    Speed(state, openSettings)
+                    DriveButtons(options, state, link, actions, display.reportButtons)
+                }
             }
         }
     }
+}
+
+/** Of the panel beside the map in landscape. */
+private val PANEL_WIDTH = 216.dp
+
+/** What its contents need in dp, with the bars of the system. */
+private const val PANEL_HEIGHT = 350f
+
+/** The same across a screen held upright. */
+private const val PORTRAIT_WIDTH = 340f
+
+/** Everything inside is drawn [scale] times as large. */
+@Composable
+private fun Scaled(scale: Float, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale), content = content)
+}
+
+/** Dragged to make the panel wider; [onDrag] gets dp. */
+@Composable
+private fun PanelEdge(modifier: Modifier, onDrag: (Float) -> Unit, onEnd: () -> Unit) {
+    val drag by rememberUpdatedState(onDrag)
+    val end by rememberUpdatedState(onEnd)
+    Box(
+        modifier.width(28.dp).fillMaxHeight(0.5f)
+            .pointerInput(Unit) { detectHorizontalDragGestures(onDragEnd = { end() }) { change, moved -> change.consume(); drag(moved.toDp().value) } }
+            .semantics { contentDescription = tr("Tažením změníte šířku panelu", "Drag to change the width of the panel") },
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.width(5.dp).height(52.dp).background(Muted.copy(alpha = 0.6f), CircleShape)) }
 }
 
 /** Below the sign, which has a fixed place above the map. */
@@ -253,8 +336,9 @@ private fun ColumnScope.AbsentButton(state: WatchState, actions: Actions) {
     BigButton(tr("Není tu: ${camera.kind.label()}", "Not there: ${camera.kind.label()}"), Verge, Modifier.align(Alignment.End)) { actions.hide(camera.id) }
 }
 
+/** One finger moves it, two fingers or its corner resize it. */
 @Composable
-private fun DashcamWindow(state: WatchState, show: Boolean) {
+private fun DashcamWindow(state: WatchState, show: Boolean, display: Display, phone: PhoneActions, modifier: Modifier) {
     if (!show || !state.dashcamRecording) return
     val context = LocalContext.current
     val previewView = remember {
@@ -263,30 +347,74 @@ private fun DashcamWindow(state: WatchState, show: Boolean) {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
-    Box(
-        Modifier.width(232.dp).height(130.dp).clip(RoundedCornerShape(14.dp))
-            .background(Verge).border(2.dp, SignWhite.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
-    ) {
-        if (state.dashcamPreviewUnsupported) {
-            Text(
-                tr("Živý obraz tento telefon neukáže, nahrává se dál", "This phone cannot show the live picture, recording goes on"),
-                Modifier.align(Alignment.Center).padding(8.dp), Muted, 12.sp, lineHeight = 15.sp,
+    var wanted by remember(display.cameraWidth) { mutableFloatStateOf(display.cameraWidth.toFloat()) }
+    var x by remember(display.cameraX) { mutableFloatStateOf(display.cameraX / 1_000f) }
+    var y by remember(display.cameraY) { mutableFloatStateOf(display.cameraY / 1_000f) }
+    val latest by rememberUpdatedState(display)
+    LaunchedEffect(wanted, x, y) {
+        delay(500)
+        val moved = latest.copy(cameraWidth = wanted.roundToInt(), cameraX = (x * 1_000).roundToInt(), cameraY = (y * 1_000).roundToInt())
+        if (moved != latest) phone.setDisplay(moved)
+    }
+    BoxWithConstraints(modifier.fillMaxSize().padding(10.dp)) {
+        val space = maxWidth to maxHeight
+        val largest = minOf(maxWidth.value, maxHeight.value * 16 / 9)
+        fun fitting() = wanted.coerceAtMost(largest)
+        fun resize(width: Float) {
+            wanted = width.coerceIn(Display.CAMERA_WIDTH.first.toFloat(), maxOf(largest, Display.CAMERA_WIDTH.first.toFloat()).coerceAtMost(Display.CAMERA_WIDTH.last.toFloat()))
+        }
+        fun move(dx: Float, dy: Float) {
+            val freeX = maxWidth.value - fitting()
+            val freeY = maxHeight.value - fitting() * 9 / 16
+            if (freeX > 1) x = (x + dx / freeX).coerceIn(0f, 1f)
+            if (freeY > 1) y = (y + dy / freeY).coerceIn(0f, 1f)
+        }
+        val width = fitting()
+        Box(
+            Modifier.offset(((maxWidth.value - width) * x).dp, ((maxHeight.value - width * 9 / 16) * y).dp)
+                .size(width.dp, (width * 9 / 16).dp).alpha(display.cameraOpacity / 100f).clip(RoundedCornerShape(14.dp))
+                .background(Verge).border(2.dp, SignWhite.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
+        ) {
+            if (state.dashcamPreviewUnsupported) {
+                Text(
+                    tr("Živý obraz tento telefon neukáže, nahrává se dál", "This phone cannot show the live picture, recording goes on"),
+                    Modifier.align(Alignment.Center).padding(8.dp), Muted, 12.sp, lineHeight = 15.sp,
+                )
+            } else {
+                AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+                DisposableEffect(previewView) {
+                    val provider = previewView.surfaceProvider
+                    DashcamPreview.attach(provider)
+                    onDispose { DashcamPreview.detach(provider) }
+                }
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(SignRed))
+                    Text("REC ${state.dashcamBufferSeconds} s", color = SignWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Box(
+                Modifier.fillMaxSize().pointerInput(space) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        if (zoom != 1f) resize(fitting() * zoom)
+                        move(pan.x.toDp().value, pan.y.toDp().value)
+                    }
+                }.semantics { contentDescription = tr("Okno dashcamu, prstem ho přesunete, dvěma zvětšíte", "Dashcam window, move it with a finger, resize it with two") },
             )
-        } else {
-            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-            DisposableEffect(previewView) {
-                val provider = previewView.surfaceProvider
-                DashcamPreview.attach(provider)
-                onDispose { DashcamPreview.detach(provider) }
-            }
-            Row(
-                Modifier.align(Alignment.TopStart).padding(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(SignRed))
-                Text("REC ${state.dashcamBufferSeconds} s", color = SignWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
+            // In the corner that has room to grow.
+            val left = x > 0.5f
+            Box(
+                Modifier.align(if (left) Alignment.BottomStart else Alignment.BottomEnd).size(36.dp).pointerInput(space, left) {
+                    detectDragGestures { change, moved ->
+                        change.consume()
+                        resize(fitting() + moved.x.toDp().value * if (left) -1 else 1)
+                    }
+                },
+                contentAlignment = if (left) Alignment.BottomStart else Alignment.BottomEnd,
+            ) { Box(Modifier.padding(6.dp).size(12.dp).background(SignWhite.copy(alpha = 0.75f), CircleShape)) }
         }
     }
 }
@@ -298,10 +426,9 @@ private fun MapOrRoad(
     if (fix != null) RoadMap(fix, state.around, ahead, display, above, below, modifier) else Box(modifier.background(Verge))
 }
 
-/** What counts now: in a section the average, otherwise the speed. */
 private fun isSpeeding(state: WatchState, limit: Int?): Boolean {
-    val measured = state.sectionAverageKph ?: state.fix?.speedKph ?: return false
-    return limit != null && measured.roundToInt() > limit + AlertEngine.TOLERANCE_KPH
+    val speed = state.fix?.speedKph ?: return false
+    return limit != null && speed.roundToInt() > limit + AlertEngine.TOLERANCE_KPH
 }
 
 private fun currentLimit(state: WatchState): Int? =
@@ -309,20 +436,19 @@ private fun currentLimit(state: WatchState): Int? =
 
 /** The answer to "what is ahead of me", drawn as a blue information sign that turns red when speeding. */
 @Composable
-private fun SignBoard(state: WatchState) {
+private fun SignBoard(state: WatchState, details: Boolean, compact: Boolean = false) {
     val next = state.ahead.firstOrNull()
-    val average = state.sectionAverageKph?.roundToInt()
+    val section = state.inSection
     val (big, small) = when {
         state.mode == Mode.OFF -> tr("Vypnuto", "Off") to tr("Radary se nehlídají", "Cameras are not watched")
         state.gpsOff -> tr("Bez polohy", "No location") to tr("Poloha je v telefonu vypnutá, radary nehlídám", "Location is off in the phone, not watching cameras")
         state.mode == Mode.PARKED -> tr("Stojíte", "Parked") to tr("Probudím se, až se rozjedete", "I wake up when you drive off")
         state.fix == null -> tr("Hledám GPS", "Searching for GPS") to tr("Pod širým nebem to trvá do minuty", "Takes up to a minute under the open sky")
-        average != null -> "Ø $average km/h" to
-            (state.sectionAdviceKph?.let { tr("Do konce úseku jeďte nejvýš $it", "Drive at most $it until the end") } ?: tr("Úsekové měření", "Average-speed section"))
         next != null -> "${(next.distance / 10).roundToInt() * 10} m" to next.camera.kind.label()
+        section -> tr("Měřený úsek", "Measured section") to tr("Radar měří celou cestu do konce úseku", "Speed is measured all the way to its end")
         else -> tr("Volno", "All clear") to tr("Do 2 km žádný známý radar", "No known camera within 2 km")
     }
-    val warning = state.mode == Mode.DRIVING && state.fix != null && (average != null || next != null)
+    val warning = state.mode == Mode.DRIVING && state.fix != null && (section || next != null)
     val color by animateColorAsState(
         when {
             warning && isSpeeding(state, currentLimit(state)) -> SignRed
@@ -333,23 +459,45 @@ private fun SignBoard(state: WatchState) {
     )
     Column(
         Modifier.fillMaxWidth().background(color, RoundedCornerShape(20.dp)).padding(5.dp)
-            .border(2.dp, if (warning) SignWhite else Muted.copy(alpha = 0.3f), RoundedCornerShape(16.dp)).padding(horizontal = 18.dp, vertical = 12.dp),
+            .border(2.dp, if (warning) SignWhite else Muted.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+            .padding(horizontal = if (compact) 12.dp else 18.dp, vertical = if (compact) 6.dp else 12.dp),
     ) {
-        Text(big, color = SignWhite, fontSize = if (warning) 44.sp else 28.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
-        Text(small, color = SignWhite, fontSize = 18.sp, lineHeight = 23.sp)
-        if (average == null && next != null && warning) {
-            Spacer(Modifier.height(10.dp))
+        val size = if (next != null && warning) 44 else 28
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(big, Modifier.weight(1f), SignWhite, (if (compact) size * 3 / 4 else size).sp, lineHeight = (if (compact) 36 else 48).sp, fontWeight = FontWeight.Bold)
+            if (next != null && warning) KindIcon(next.camera.kind, if (compact) 38.dp else 50.dp)
+        }
+        Text(small, color = SignWhite, fontSize = (if (compact) 15 else 18).sp, lineHeight = (if (compact) 19 else 23).sp)
+        if (next != null && warning) {
+            val detail = next.detail()
+            if (details && detail.isNotEmpty()) Text(detail, color = SignWhite.copy(alpha = 0.85f), fontSize = (if (compact) 14 else 16).sp, lineHeight = (if (compact) 18 else 21).sp)
+            Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
             LinearProgressIndicator(
                 progress = { (1 - next.distance / AlertEngine.AHEAD_METERS).toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+                modifier = Modifier.fillMaxWidth().height(if (compact) 6.dp else 8.dp).clip(CircleShape),
                 color = SignWhite, trackColor = SignWhite.copy(alpha = 0.25f), gapSize = 0.dp, drawStopIndicator = {},
             )
         }
     }
 }
 
+/** Side of the road and measured traffic, as far as the data know. */
+private fun CameraAhead.detail(): String = listOfNotNull(
+    when (side) {
+        Side.LEFT -> tr("vlevo", "left")
+        Side.RIGHT -> tr("vpravo", "right")
+        null -> null
+    },
+    when (measured) {
+        Measured.THIS_WAY -> tr("měří váš směr", "measures your way")
+        Measured.BOTH_WAYS -> tr("měří oba směry", "measures both ways")
+        // Better than to look sure: it may be there for the opposite traffic.
+        Measured.UNKNOWN -> if (camera.kind == CameraKind.PATROL) null else tr("možná oba směry", "maybe both ways")
+    },
+).joinToString(", ")
+
 @Composable
-private fun Speed(state: WatchState, openSettings: () -> Unit) {
+private fun Speed(state: WatchState, openSettings: () -> Unit, compact: Boolean = false) {
     val limit = currentLimit(state)
     val speed = state.fix?.speedKph?.roundToInt() ?: 0
     val color by animateColorAsState(if (limit != null && speed > limit + AlertEngine.TOLERANCE_KPH) AlarmText else SignWhite, label = "speed")
@@ -358,37 +506,39 @@ private fun Speed(state: WatchState, openSettings: () -> Unit) {
             Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = tr("Rychlost $speed kilometrů v hodině", "Speed $speed kilometres per hour") },
             verticalAlignment = Alignment.Bottom,
         ) {
-            Text("$speed", color = color, fontSize = 68.sp, lineHeight = 68.sp, fontWeight = FontWeight.Bold)
-            Text(" km/h", Modifier.padding(bottom = 10.dp), Muted, 17.sp)
+            Text("$speed", color = color, fontSize = (if (compact) { if (speed > 99) 42 else 50 } else if (speed > 99) 58 else 68).sp, lineHeight = (if (compact) 52 else 68).sp, fontWeight = FontWeight.Bold)
+            Text(" km/h", Modifier.padding(bottom = if (compact) 8.dp else 10.dp), Muted, (if (compact) 13 else 17).sp, maxLines = 1, softWrap = false)
         }
         if (limit != null) {
-            LimitSign(limit, 72.dp)
-            Spacer(Modifier.width(12.dp))
+            LimitSign(limit, if (compact) 50.dp else 72.dp)
+            Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
         }
-        FilledIconButton(openSettings, Modifier.size(56.dp), colors = IconButtonDefaults.filledIconButtonColors(Verge, SignWhite)) {
+        FilledIconButton(openSettings, Modifier.size(if (compact) 48.dp else 56.dp), colors = IconButtonDefaults.filledIconButtonColors(Verge, SignWhite)) {
             Icon(Icons.Filled.Settings, tr("Nastavení", "Settings"), Modifier.size(28.dp))
         }
     }
 }
 
 @Composable
-private fun DriveButtons(options: Options, state: WatchState, link: LinkView, actions: Actions, size: Modifier) {
+private fun DriveButtons(options: Options, state: WatchState, link: LinkView, actions: Actions, reports: Boolean, compact: Boolean = false) {
+    val size = if (compact) Modifier.height(48.dp) else Modifier
+    val gap = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
     var choosing by remember { mutableStateOf(false) }
     if (choosing) LaunchedEffect(Unit) {
         delay(8_000)
         choosing = false
     }
     if (!options.watching) {
-        BigButton(tr("Zapnout hlídání", "Start watching"), SignBlue, size.fillMaxWidth(), true, actions.toggleWatching)
+        BigButton(tr("Zapnout hlídání", "Start watching"), SignBlue, size.fillMaxWidth(), true, onClick = actions.toggleWatching)
         return
     }
     // An older dash phone would ignore the patrol without a word.
-    if (state.hiddenCount != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        BigButton(tr("Hlídka tady", "Patrol here"), SignBlue, size.weight(1f), state.fix != null, actions.reportPatrol)
-        BigButton(tr("Radar tady", "Camera here"), SignRed, size.weight(1f), state.fix != null, actions.report)
+    if (state.hiddenCount != null && reports) Row(horizontalArrangement = gap) {
+        BigButton(if (compact) tr("Hlídka", "Patrol") else tr("Hlídka tady", "Patrol here"), SignBlue, size.weight(1f), state.fix != null, CameraKind.PATROL, actions.reportPatrol)
+        BigButton(if (compact) tr("Radar", "Camera") else tr("Radar tady", "Camera here"), SignRed, size.weight(1f), state.fix != null, CameraKind.SPOT, actions.report)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (state.hiddenCount == null) BigButton(tr("Radar tady", "Camera here"), SignRed, size.weight(1f), state.fix != null, actions.report)
+    Row(horizontalArrangement = gap) {
+        if (state.hiddenCount == null && reports) BigButton(if (compact) tr("Radar", "Camera") else tr("Radar tady", "Camera here"), SignRed, size.weight(1f), state.fix != null, CameraKind.SPOT, actions.report)
         if (options.dashcam) {
             val canSave = (state.dashcamRecording || state.dashcamBufferSeconds > 0) && !state.dashcamSaving
             // Longer choices than what the buffer holds would only promise something that is not there.
@@ -400,7 +550,7 @@ private fun DriveButtons(options: Options, state: WatchState, link: LinkView, ac
                 if (minutes.size > 1 && link.savesMinutes) choosing = true else actions.saveDashcamClip(null)
             }
         } else {
-            BigButton(tr("Vypnout", "Turn off"), Verge, size.weight(1f), true, actions.toggleWatching)
+            BigButton(tr("Vypnout", "Turn off"), Verge, size.weight(1f), true, onClick = actions.toggleWatching)
         }
     }
 }

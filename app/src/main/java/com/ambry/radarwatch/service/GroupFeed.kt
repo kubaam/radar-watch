@@ -9,6 +9,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.random.Random
@@ -27,6 +28,7 @@ class GroupFeed(
 ) {
     @Volatile private var closed = false
     @Volatile private var connection: HttpURLConnection? = null
+    private val hurry = Semaphore(0)
     private val sender = Executors.newSingleThreadExecutor()
 
     /** Where to continue after a dropout: nothing newer than an hour may be lost. */
@@ -46,15 +48,24 @@ class GroupFeed(
         thread { connection?.disconnect() } // Touches the network, which the main thread must not.
     }
 
+    /** Another network has taken over, so what is open or waiting is of no use. */
+    fun reconnect() {
+        hurry.release()
+        connection?.let { old -> thread { old.disconnect() } }
+    }
+
     private fun run() {
         var failures = 0
         try {
             while (!closed) {
                 var waitMs = 1_000L
+                var refused = false
+                hurry.drainPermits()
                 try {
                     listen { failures = 0 }
                 } catch (e: Refused) {
                     if (e.status == 400) since = FIRST_SINCE
+                    refused = true // The server wants to be left alone, whatever the network does.
                     waitMs = maxOf(e.retryAfterMs, pause(failures++))
                     Log.w(TAG, "Group: ${e.message}")
                 } catch (e: IOException) {
@@ -64,7 +75,7 @@ class GroupFeed(
                 }
                 if (closed) break
                 onOnline(false)
-                Thread.sleep(waitMs)
+                if (refused) Thread.sleep(waitMs) else if (hurry.tryAcquire(waitMs, TimeUnit.MILLISECONDS)) failures = 0
             }
         } catch (e: InterruptedException) {
             Log.d(TAG, "Group closed")

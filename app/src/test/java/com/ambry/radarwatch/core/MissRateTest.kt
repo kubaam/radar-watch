@@ -18,6 +18,7 @@ import kotlin.math.sqrt
 class MissRateTest {
     private companion object {
         const val SETTLING_METERS = 60.0
+        val ROADS = File("src/main/assets/limits_cz.bin").readBytes()
     }
 
     /** How badly the driver and the receiver behave. Outages last eight seconds. */
@@ -97,7 +98,7 @@ class MissRateTest {
             Conditions("other noise", 2, 1.0, 1.7, 0.0),
             Conditions("speeding", 3, 1.4, 1.7, 0.0),
             Conditions("bad GPS", 4, 1.0, 3.5, 0.0),
-        ).parallelStream().mapToInt(::missesUnder).sum() // Each has a random generator of its own.
+        ).sumOf(::missesUnder)
         assertTrue("missed $working cameras", working == 0)
         // Nothing can help when the car also turns while GPS is silent, so a few remain.
         val withOutages = missesUnder(Conditions("outages", 5, 1.2, 1.7, 1.0))
@@ -106,12 +107,11 @@ class MissRateTest {
 
     @Test
     fun `the shown speed limit belongs to the road`() {
-        val bytes = File("src/main/assets/limits_cz.bin").readBytes()
         val random = Random(6)
         // The drives share one random generator, so they are made in order; judging them is independent.
         val counts = routes().filter { it.road.size > 1 }
             .map { it to drive(it.road, random, Conditions("limits", 6, 1.0, 1.7, 0.0)) }.chunked(200).toList()
-            .parallelStream().map { drives -> judge(RoadFile(ByteBuffer.wrap(bytes)), drives) }.toList()
+            .parallelStream().map { drives -> judge(RoadFile(ByteBuffer.wrap(ROADS)), drives) }.toList()
         val (right, wrong, blank, rightlyBlank, borrowed) = List(5) { i -> counts.sumOf { it[i] } }
         println("LIMITS right=$right wrong=$wrong blank=$blank, road without a limit: blank=$rightlyBlank borrowed=$borrowed")
         assertTrue("wrong $wrong of $right", wrong < right * 0.02)
@@ -156,24 +156,44 @@ class MissRateTest {
     }
 
     private fun missesUnder(conditions: Conditions): Int {
+        val random = Random(conditions.seed)
+        // The drives share one random generator, so they are made in order; judging them is independent.
+        val results = routes().filter { it.road.size > 1 }.map { it to drive(it.road, random, conditions) }.toList()
+            // Neighbours together, because reading the roads around takes longer than following them.
+            .sortedWith(compareBy({ (it.first.target.lat * 10).toInt() }, { it.first.target.lon })).chunked(100)
+            .parallelStream().map(::passes).toList()
+        val missed = results.flatMap { it.missed }
+        val late = results.flatMap { it.late }
+        println("MISS ${conditions.name}: expected=${results.sumOf { it.expected }} missed=${missed.size} late=${late.size} alerts=${results.sumOf { it.alerts }} offRoad=${results.sumOf { it.offRoad }}")
+        val known = results.flatMap { it.known }
+        println("KNOWN of ${known.size}: side ${known.groupingBy { it.first }.eachCount()}, measured ${known.groupingBy { it.second }.eachCount()}")
+        missed.distinct().shuffled(Random(2)).take(12).forEach { println("MISSED $it") }
+        late.distinct().shuffled(Random(2)).take(4).forEach { println("LATE $it") }
+        return missed.size
+    }
+
+    private class Passes(val expected: Int, val alerts: Int, val offRoad: Int, val missed: List<String>, val late: List<String>, val known: List<Pair<Side?, Measured>>)
+
+    private fun passes(drives: List<Pair<Route, List<Triple<GeoPoint, Double, Long>>>>): Passes {
         var expected = 0
         var alerts = 0
         var offRoad = 0
         val missed = mutableListOf<String>()
         val late = mutableListOf<String>()
-        val random = Random(conditions.seed)
-        for (route in routes()) {
-            if (route.road.size < 2) continue
+        val known = mutableListOf<Pair<Side?, Measured>>()
+        val roads = RoadAhead(RoadFile(ByteBuffer.wrap(ROADS)))
+        for ((route, positions) in drives) {
             val candidates = near(route.target.lat, route.target.lon)
             val targets = candidates.filter { distanceMeters(it.lat, it.lon, route.target.lat, route.target.lon) < 1 }
             val filter = FixFilter()
             val engine = AlertEngine()
             val tracker = SectionTracker()
-            val fixes = drive(route.road, random, conditions).mapNotNull { (at, speed, time) ->
+            val fixes = positions.mapNotNull { (at, speed, time) ->
                 filter.accept(at.lat, at.lon, time, 8.0, speed, null)
             }
             val said = mutableListOf<Pair<Fix, CameraAlert>>()
             val covered = mutableSetOf<String>()
+            val details = HashMap<String, Pair<Side?, Measured>>()
             for ((index, fix) in fixes.withIndex()) {
                 // The service estimates the position every second while GPS is silent.
                 fixes.getOrNull(index - 1)?.let { last ->
@@ -183,13 +203,16 @@ class MissRateTest {
                     }
                 }
                 tracker.onFix(fix, candidates)
-                engine.onFix(fix, engine.ahead(fix, candidates), tracker::covers)?.let { said += fix to it }
+                val ahead = engine.ahead(fix, candidates, roads)
+                engine.onFix(fix, ahead, tracker::covers)?.let { said += fix to it }
+                for (next in ahead) if (next.camera in targets && next.distance < 200) details[next.camera.id] = next.side to next.measured
                 targets.filter(tracker::covers).forEach { covered += it.id }
             }
             alerts += said.size
             offRoad += said.count { (_, alert) ->
                 fixes.minOf { distanceMeters(it.lat, it.lon, alert.camera.lat, alert.camera.lon) } > 60
             }
+            known += details.values
             val passing = fixes.minByOrNull { distanceMeters(it.lat, it.lon, route.target.lat, route.target.lon) } ?: continue
             val heading = passing.bearing ?: continue
             for (camera in targets) {
@@ -211,9 +234,6 @@ class MissRateTest {
                 else if (passing.timeMs - first.timeMs < 5_000 && passing.timeMs - lastTurn(fixes, passing) >= 6_000) late += "$label ${(passing.timeMs - first.timeMs) / 1000} s"
             }
         }
-        println("MISS ${conditions.name}: expected=$expected missed=${missed.size} late=${late.size} alerts=$alerts offRoad=$offRoad")
-        missed.distinct().shuffled(Random(2)).take(12).forEach { println("MISSED $it") }
-        late.distinct().shuffled(Random(2)).take(4).forEach { println("LATE $it") }
-        return missed.size
+        return Passes(expected, alerts, offRoad, missed, late, known)
     }
 }
