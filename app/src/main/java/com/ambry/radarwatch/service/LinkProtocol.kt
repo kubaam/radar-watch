@@ -1,0 +1,152 @@
+package com.ambry.radarwatch.service
+
+import com.ambry.radarwatch.core.CameraAhead
+import com.ambry.radarwatch.core.CameraKind
+import com.ambry.radarwatch.core.Fix
+import com.ambry.radarwatch.core.Options
+import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.SoundMode
+import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.distanceMeters
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** What the dash phone shows, sent to the controlling phone as one line of JSON. */
+data class Snapshot(
+    val state: WatchState,
+    val options: Options,
+    val events: List<Pair<Long, String>> = emptyList(),
+    val message: String? = null,
+    /** Version of the app that sent this. */
+    val version: String? = null,
+)
+
+private const val AROUND_METERS = 3_000.0
+
+fun Snapshot.encode(): String = JSONObject().apply {
+    put("mode", state.mode.name)
+    state.fix?.let { fix ->
+        put("fix", JSONArray(listOf(fix.lat, fix.lon, fix.speedMps, fix.bearing ?: -1.0)))
+        put("around", JSONArray(state.around.filter { distanceMeters(fix.lat, fix.lon, it.lat, it.lon) < AROUND_METERS }.map { it.encode() }))
+    }
+    put("ahead", JSONArray(state.ahead.map { it.camera.encode().put("m", it.distance) }))
+    put("average", state.sectionAverageKph)
+    put("sectionLimit", state.sectionLimitKph)
+    put("sectionAdvice", state.sectionAdviceKph)
+    put("roadLimit", state.roadLimitKph)
+    put("gpsOff", state.gpsOff)
+    put("signCamera", state.signCameraOn)
+    put("cameras", state.cameraCount)
+    put("updating", state.updating)
+    put("eventVersion", state.eventVersion)
+    put("legal", state.legalWarning)
+    put("internet", state.internet)
+    put("recording", state.dashcamRecording)
+    put("buffer", state.dashcamBufferSeconds)
+    put("saved", state.dashcamSavedCount)
+    put("saving", state.dashcamSaving)
+    put("options", options.encode())
+    put("events", JSONArray(events.map { (at, text) -> JSONObject().put("at", at).put("text", text) }))
+    put("message", message)
+    put("version", version)
+}.toString()
+
+private fun Options.encode() = JSONObject().apply {
+    put("watching", watching)
+    put("sound", sound.name)
+    put("warn", warnMeters)
+    put("speeding", speedingMargin)
+    put("screen", screen.name)
+    put("radio", radio)
+    put("signs", signs)
+    put("dashcam", dashcam)
+    put("minutes", dashcamMinutes)
+    put("audio", dashcamAudio)
+    put("root", root)
+    put("monitor", monitor)
+    put("background", backgroundLocation)
+    put("reports", appReports)
+    put("volume", volume)
+    put("quiet", quietAtLimit)
+    put("signals", warnSignals)
+    put("zones", warnZones)
+}
+
+private fun SpeedCamera.encode() = JSONObject().apply {
+    put("source", source)
+    put("ref", ref)
+    put("kind", kind.name)
+    put("lat", lat)
+    put("lon", lon)
+    put("limit", limitKph)
+}
+
+/**
+ * The phones update at different times, so whatever the other version does not know gets its default. For the
+ * same reason a key must never be removed or change its meaning. Throws [JSONException] for anything else.
+ */
+fun decodeSnapshot(line: String): Snapshot {
+    val json = JSONObject(line)
+    val ahead = json.getJSONArray("ahead").objects().map { CameraAhead(it.camera(), it.getDouble("m")) }
+    val state = WatchState(
+        mode = json.choice("mode", Mode.DRIVING),
+        fix = json.optJSONArray("fix")?.let { fix ->
+            Fix(fix.getDouble(0), fix.getDouble(1), fix.getDouble(2), fix.getDouble(3).takeIf { it >= 0 }, timeMs = 0)
+        },
+        ahead = ahead,
+        around = json.optJSONArray("around")?.objects().orEmpty().map { it.camera() },
+        sectionAverageKph = if (json.has("average")) json.getDouble("average") else null,
+        sectionLimitKph = json.optionalInt("sectionLimit"),
+        sectionAdviceKph = json.optionalInt("sectionAdvice"),
+        roadLimitKph = json.optionalInt("roadLimit"),
+        gpsOff = json.optBoolean("gpsOff"),
+        signCameraOn = json.optBoolean("signCamera"),
+        cameraCount = json.optInt("cameras"),
+        updating = json.optBoolean("updating"),
+        eventVersion = json.optInt("eventVersion"),
+        legalWarning = json.optionalText("legal"),
+        internet = json.optionalText("internet"),
+        dashcamRecording = json.optBoolean("recording"),
+        dashcamBufferSeconds = json.optInt("buffer"),
+        dashcamSavedCount = json.optInt("saved"),
+        dashcamSaving = json.optBoolean("saving"),
+    )
+    val default = Options()
+    val options = json.getJSONObject("options").let {
+        Options(
+            watching = it.optBoolean("watching", default.watching),
+            sound = it.choice("sound", default.sound),
+            warnMeters = it.optInt("warn", default.warnMeters),
+            speedingMargin = it.optInt("speeding", default.speedingMargin),
+            screen = it.choice("screen", default.screen),
+            radio = it.optBoolean("radio", default.radio),
+            signs = it.optBoolean("signs", default.signs),
+            dashcam = it.optBoolean("dashcam", default.dashcam),
+            dashcamMinutes = it.optInt("minutes", default.dashcamMinutes),
+            dashcamAudio = it.optBoolean("audio", default.dashcamAudio),
+            root = it.optBoolean("root", default.root),
+            monitor = it.optBoolean("monitor", default.monitor),
+            backgroundLocation = it.optBoolean("background", default.backgroundLocation),
+            appReports = it.optBoolean("reports", default.appReports),
+            volume = it.optInt("volume", default.volume),
+            quietAtLimit = it.optBoolean("quiet", default.quietAtLimit),
+            warnSignals = it.optBoolean("signals", default.warnSignals),
+            warnZones = it.optBoolean("zones", default.warnZones),
+        )
+    }
+    val events = json.getJSONArray("events").objects().map { it.getLong("at") to it.getString("text") }
+    return Snapshot(state, options, events, json.optionalText("message"), json.optionalText("version"))
+}
+
+private fun JSONObject.camera() = SpeedCamera(
+    getString("source"), getString("ref"), choice("kind", CameraKind.SPOT),
+    getDouble("lat"), getDouble("lon"), optionalInt("limit"),
+)
+
+private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
+private inline fun <reified T : Enum<T>> JSONObject.choice(key: String, unknown: T): T =
+    enumValues<T>().find { it.name == optString(key) } ?: unknown
+
+private fun JSONObject.optionalInt(key: String): Int? = if (has(key)) getInt(key) else null
+private fun JSONObject.optionalText(key: String): String? = if (has(key)) getString(key) else null

@@ -12,12 +12,13 @@ import android.os.SystemClock
 import android.util.Log
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.CameraKind
+import com.ambry.radarwatch.core.SoundMode
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
 /** Plays the bundled Czech voice prompts back to back, lowering other audio meanwhile. */
-class Announcer(private val context: Context) {
+class Announcer(private val context: Context, private val volume: () -> Int, private val mode: () -> SoundMode) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val thread = HandlerThread("announcer").apply { start() }
     private val handler = Handler(thread.looper)
@@ -47,13 +48,19 @@ class Announcer(private val context: Context) {
 
     /** Prompts queue up, so [distance] is left out when it would no longer be true. */
     private fun play(prompts: List<Int>, beeps: Int, distance: Int? = null) {
+        val sound = mode()
+        if (sound == SoundMode.SILENT) return
         val asked = SystemClock.elapsedRealtime()
         handler.post {
             val waited = SystemClock.elapsedRealtime() - asked
             if (waited > EXPIRED_MS) return@post
             val spoken = if (distance == null || waited > STALE_MS) prompts else listOf(prompts.first(), distance) + prompts.drop(1)
-            val pcm = beep(beeps) + spoken.map { id -> context.resources.openRawResource(id).use { it.readBytes() } }
-                .fold(ByteArray(0)) { all, part -> all + part }
+            val pcm = if (sound == SoundMode.BEEP) {
+                beep(maxOf(beeps, 1))
+            } else {
+                beep(beeps) + spoken.map { id -> context.resources.openRawResource(id).use { it.readBytes() } }
+                    .fold(ByteArray(0)) { all, part -> all + part }
+            }
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(ATTRIBUTES).build()
             audio.requestAudioFocus(focus)
@@ -83,6 +90,7 @@ class Announcer(private val context: Context) {
         }
         try {
             track.write(pcm, 0, pcm.size)
+            track.setVolume(volume() / 100f)
             track.play()
             Thread.sleep(pcm.size * 1000L / 2 / SAMPLE_RATE + 150)
         } finally {

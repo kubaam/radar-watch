@@ -15,6 +15,9 @@ class AlertEngine {
 
     private val warned = mutableListOf<Warned>()
 
+    /** Distance of the first warning; 0 leaves it to the speed. */
+    var warnMeters = 0
+
     fun ahead(fix: Fix, cameras: Collection<SpeedCamera>): List<CameraAhead> {
         val heading = fix.bearing ?: return emptyList()
         return cameras.mapNotNull { camera ->
@@ -35,8 +38,8 @@ class AlertEngine {
         }
         if (fix.speedKph < MIN_SPEED_KPH) return null
         val heading = fix.bearing ?: return null
-        val lead = leadMeters(fix.speedMps)
         val near = nearMeters(fix.speedMps)
+        val lead = if (warnMeters > 0) maxOf(warnMeters.toDouble(), near) else leadMeters(fix.speedMps)
         for ((camera, distance) in ahead) {
             if (distance > lead) break
             if (covered(camera)) continue
@@ -76,6 +79,9 @@ class AlertEngine {
     companion object {
         const val AHEAD_METERS = 2_000.0
         const val TOLERANCE_KPH = 3
+
+        /** Only distances the voice can say. */
+        val WARN_METERS = listOf(0, 300, 500, 700, 1_000)
         private const val MIN_SPEED_KPH = 15.0
         private const val CONE_DEGREES = 25.0
         private const val ESTIMATED_CONE_DEGREES = 75.0

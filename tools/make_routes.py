@@ -7,6 +7,7 @@ For each camera position it finds the roads within 40 m and walks up to 1.5 km u
 driving direction, three variants each (straight on, and two with random turns).
 
 Line format: camera lat;lon;main(1/0);lat,lon,speed lat,lon,speed ...
+Speeds ending in .5 are guesses for roads without a limit in the map.
 `main` marks the road nearest to the camera and its parallel carriageway.
 Needs: python3-pyosmium
 """
@@ -64,7 +65,7 @@ class Roads(osmium.SimpleHandler):
         if w.tags.get("access") in ("private", "no"):
             return
         limit = w.tags.get("maxspeed", "")
-        speed = int(limit) if limit.isdigit() and 5 <= int(limit) <= 130 else DEFAULT_SPEED[kind]
+        speed = int(limit) if limit.isdigit() and 5 <= int(limit) <= 130 else DEFAULT_SPEED[kind] + 0.5
         oneway = w.tags.get("oneway")
         single = oneway in ("yes", "1", "true") or kind == "motorway" or w.tags.get("junction") == "roundabout"
         nodes = [(n.ref, (n.location.lat, n.location.lon)) for n in w.nodes if n.location.valid()]

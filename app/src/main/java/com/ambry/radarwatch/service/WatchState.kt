@@ -14,6 +14,10 @@ data class WatchState(
     val around: List<SpeedCamera> = emptyList(),
     val sectionAverageKph: Double? = null,
     val sectionLimitKph: Int? = null,
+    /** See [com.ambry.radarwatch.core.SectionTracker.adviceKph]. */
+    val sectionAdviceKph: Int? = null,
+    /** Limit of the road under the car, null when the map does not know it. */
+    val roadLimitKph: Int? = null,
     /** Location is switched off in the phone, so nothing can be watched. */
     val gpsOff: Boolean = false,
     val signCameraOn: Boolean = false,
@@ -22,6 +26,12 @@ data class WatchState(
     /** Bumped whenever the event log changes. */
     val eventVersion: Int = 0,
     val legalWarning: String? = null,
+    /** How the phone gets to the internet, null when it does not. */
+    val internet: String? = null,
+    val dashcamRecording: Boolean = false,
+    val dashcamBufferSeconds: Int = 0,
+    val dashcamSavedCount: Int = 0,
+    val dashcamSaving: Boolean = false,
 ) {
     companion object {
         /** Shared between the service and the UI, which live in the same process. */

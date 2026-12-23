@@ -14,6 +14,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.TriggerEvent
 import android.hardware.TriggerEventListener
@@ -21,6 +23,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -28,6 +31,7 @@ import android.os.HandlerThread
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
+import android.provider.Settings.canDrawOverlays
 import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -42,13 +46,20 @@ import com.ambry.radarwatch.core.CameraAlert
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.FixFilter
+import com.ambry.radarwatch.core.IncidentDetector
+import com.ambry.radarwatch.core.ScreenMode
+import com.ambry.radarwatch.core.RoadLimits
 import com.ambry.radarwatch.core.SectionEvent
 import com.ambry.radarwatch.core.SectionTracker
 import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.SpeedingAlarm
+import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.distanceMeters
+import com.ambry.radarwatch.core.mayCaptureWifi
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.CameraUpdater
 import com.ambry.radarwatch.data.Settings
+import com.ambry.radarwatch.data.roadsOf
 import com.ambry.radarwatch.ui.MainActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -57,7 +68,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * The always-on part. While parked it only waits for the hardware motion sensor; once the car
@@ -70,7 +83,8 @@ class WatchService : LifecycleService() {
     private lateinit var announcer: Announcer
     private lateinit var radio: RadioScanner
     private lateinit var monitor: WifiMonitor
-    private lateinit var signs: SignCamera
+    private lateinit var dashcamStorage: DashcamStorage
+    private lateinit var roadCamera: RoadCamera
     private lateinit var locations: LocationManager
     private lateinit var sensors: SensorManager
     private lateinit var wakeLock: PowerManager.WakeLock
@@ -82,6 +96,10 @@ class WatchService : LifecycleService() {
     private val filter = FixFilter()
     private val engine = AlertEngine()
     private val section = SectionTracker()
+    private val incidents = IncidentDetector()
+    private lateinit var limits: RoadLimits
+    private val speeding = SpeedingAlarm()
+    private var roadLimit: Int? = null
     private var loaded: List<SpeedCamera> = emptyList()
     private var loadedAt: Pair<Double, Double>? = null
     private var lastFixAt = 0L
@@ -90,13 +108,20 @@ class WatchService : LifecycleService() {
 
     /** Seen going faster than anyone walks since the last parking. */
     private var riding = false
+    private var ridingSince = 0L
+    private var capturing = false
+    private val appReports = HashMap<Pair<String, String>, Long>()
     private var lastSignAt = -SIGN_COOLDOWN_MS
-    private var shownStatus = ""
+    private var shownStatus: Any = ""
     private val radioHits = HashMap<String, Long>()
+    private var lastIncidentAt = -INCIDENT_COOLDOWN_MS
+    private var sensingImpacts = false
+    private var dashcamProblem: String? = null
 
     @Volatile private var mode = Mode.OFF
     @Volatile private var lastFix: Fix? = null
     @Volatile private var cameraTypeGranted = false
+    @Volatile private var microphoneTypeGranted = false
     private val updateLock = Mutex()
 
     private val gpsListener = object : LocationListener {
@@ -133,6 +158,15 @@ class WatchService : LifecycleService() {
         }
     }
 
+    private val impactListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val (x, y, z) = event.values
+            if (incidents.onAcceleration(sqrt((x * x + y * y + z * z).toDouble())) && riding) onIncident("Náraz")
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
     /** A charger or a car radio connecting usually means that a ride is about to start. */
     private val carReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -163,13 +197,40 @@ class WatchService : LifecycleService() {
         settings = Settings(this)
         db = CameraDb.get(this)
         updater = CameraUpdater(this)
-        announcer = Announcer(this)
+        announcer = Announcer(this, volume = { settings.volume }) { settings.sound }
         radio = RadioScanner(this) { maker, mac -> worker.post { onRadioHit(maker, mac) } }
         monitor = WifiMonitor(
             onHit = { maker, mac -> worker.post { onRadioHit(maker, mac) } },
             onUnsupported = { worker.post { settings.monitor = false; event("Čip Wi‑Fi neumí zachytávat veškerý provoz") } },
         )
-        signs = SignCamera(this, this) { worker.post(::onSign) }
+        limits = RoadLimits(roadsOf(this))
+        dashcamStorage = DashcamStorage(this)
+        roadCamera = RoadCamera(
+            context = this,
+            owner = this,
+            storage = dashcamStorage,
+            onSign = { worker.post(::onSign) },
+            onDashcamState = { ds ->
+                WatchState.flow.update {
+                    it.copy(
+                        dashcamRecording = ds.recording,
+                        dashcamBufferSeconds = ds.bufferSeconds,
+                        dashcamSavedCount = ds.savedCount,
+                        dashcamSaving = ds.saving,
+                    )
+                }
+            },
+            onClipSaved = { name ->
+                worker.post {
+                    if (name != null) {
+                        event("Video uloženo: Filmy/RadarWatch/$name")
+                        announcer.say(beeps = 2)
+                    } else {
+                        event("Video se neuložilo, buffer je prázdný nebo chybí místo")
+                    }
+                }
+            },
+        )
         locations = getSystemService(LocationManager::class.java)
         sensors = getSystemService(SensorManager::class.java)
         wakeLock = getSystemService(PowerManager::class.java)
@@ -190,6 +251,16 @@ class WatchService : LifecycleService() {
         )
     }
 
+    private fun onAppReport(report: Pair<String, String>) {
+        val now = SystemClock.elapsedRealtime()
+        if (mode != Mode.DRIVING || now - (appReports[report] ?: -APP_REPORT_COOLDOWN_MS) < APP_REPORT_COOLDOWN_MS) return
+        appReports[report] = now
+        val (app, text) = report
+        event("$app: $text")
+        announcer.say(R.raw.v_reported, beeps = 1)
+        notifyAlert("$app: $text", null)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         // Android demands startForeground() even from a service that stops right away.
@@ -202,16 +273,31 @@ class WatchService : LifecycleService() {
             stopSelf()
             return START_NOT_STICKY
         }
-        when (intent?.action) {
-            ACTION_REPORT -> worker.post(::report)
-            ACTION_HIDE -> intent.getStringExtra(EXTRA_CAMERA)?.let { id -> worker.post { hide(id) } }
-            ACTION_UPDATE -> lifecycleScope.launch { update(force = true) }
-        }
-        worker.post { if (mode == Mode.OFF) begin() else applyDetectors() }
+        running = this
+        if (intent?.action == ACTION_HIDE) intent.getStringExtra(EXTRA_CAMERA)?.let { id -> worker.post { hide(id) } }
+        perform(intent?.action)
         return START_STICKY
     }
 
+    private fun perform(action: String?) {
+        when (action) {
+            ACTION_REPORT -> worker.post(::report)
+            ACTION_UPDATE -> {
+                lifecycleScope.launch { update(force = true) }
+                AppUpdater.run(this, force = true)
+            }
+            ACTION_SAVE_DASHCAM -> ContextCompat.getMainExecutor(this).execute { roadCamera.saveClip() }
+        }
+        worker.post { if (mode == Mode.OFF) begin() else applyDetectors() }
+    }
+
+    /** Whether the settings ask for a camera or microphone that this service was started without. */
+    private fun lacksSensors(): Boolean =
+        ((settings.signs || settings.dashcam) && !cameraTypeGranted) ||
+            (settings.dashcam && settings.dashcamAudio && !microphoneTypeGranted)
+
     override fun onDestroy() {
+        running = null
         unregisterReceiver(carReceiver)
         // The worker must be finished first, or it could start GPS again behind our back.
         worker.removeCallbacksAndMessages(null)
@@ -221,31 +307,44 @@ class WatchService : LifecycleService() {
         locations.removeUpdates(gpsListener)
         locations.removeUpdates(passiveListener)
         motionSensor()?.let { sensors.cancelTriggerSensor(motionListener, it) }
+        sensors.unregisterListener(impactListener)
         radio.stop()
         monitor.stop()
-        signs.release()
+        roadCamera.release()
         announcer.release()
         wakeLock.release()
-        WatchState.flow.update { WatchState(eventVersion = it.eventVersion + 1, cameraCount = it.cameraCount) }
+        WatchState.flow.update {
+            WatchState(
+                eventVersion = it.eventVersion + 1,
+                cameraCount = it.cameraCount,
+            )
+        }
         super.onDestroy()
     }
 
-    /** The camera type is only allowed when started from the UI or by root, so fall back without it. */
+    /** Camera and microphone are only allowed when started from the UI or by root, so fall back without them. */
     private fun goForeground(): Boolean {
         val notification = statusNotification()
         @SuppressLint("InlinedApi") // ServiceCompat ignores the type on older versions.
         val location = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        if (settings.signs && granted(Manifest.permission.CAMERA)) {
+        if ((settings.signs || settings.dashcam) && granted(Manifest.permission.CAMERA)) {
+            val microphone = settings.dashcam && settings.dashcamAudio && granted(Manifest.permission.RECORD_AUDIO)
             try {
-                val type = if (Build.VERSION.SDK_INT >= 30) location or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else location
+                val type = when {
+                    Build.VERSION.SDK_INT < 30 -> location
+                    microphone -> location or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    else -> location or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                }
                 ServiceCompat.startForeground(this, ID_STATUS, notification, type)
                 cameraTypeGranted = true
+                microphoneTypeGranted = microphone
                 return true
             } catch (e: SecurityException) {
-                Log.w(TAG, "Sign camera not allowed from the background: ${e.message}")
+                Log.w(TAG, "Camera not allowed from the background: ${e.message}")
             }
         }
         cameraTypeGranted = false
+        microphoneTypeGranted = false
         return try {
             ServiceCompat.startForeground(this, ID_STATUS, notification, location)
             true
@@ -266,9 +365,11 @@ class WatchService : LifecycleService() {
         enterDriving("start")
         worker.postDelayed(tick, TICK_MS)
         worker.postDelayed(bridge, 1_000)
+        lifecycleScope.launch { AppReportListener.reports.collect { worker.post { onAppReport(it) } } }
         lifecycleScope.launch {
             while (true) {
                 update(force = false)
+                AppUpdater.run(this@WatchService)
                 delay(UPDATE_CHECK_MS)
             }
         }
@@ -300,6 +401,8 @@ class WatchService : LifecycleService() {
         Log.i(TAG, "Parked mode")
         applyDetectors()
         publish()
+        // The phone falls asleep soon and may have no internet until the next ride.
+        AppUpdater.run(this)
     }
 
     private fun gpsEnabled(): Boolean = locations.isProviderEnabled(LocationManager.GPS_PROVIDER)
@@ -324,7 +427,7 @@ class WatchService : LifecycleService() {
         if (!gpsLostSaid && now - lastFixAt > GPS_LOST_MS) {
             gpsLostSaid = true
             event("Ztracen signál GPS")
-            if (settings.voice) announcer.say(R.raw.v_gps_lost)
+            announcer.say(R.raw.v_gps_lost)
         }
         applyDetectors()
     }
@@ -337,16 +440,60 @@ class WatchService : LifecycleService() {
         // Text recognition is not available before the first unlock after a reboot.
         val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
         val signsOn = driving && settings.signs && cameraTypeGranted && unlocked && !hot
+        engine.warnMeters = settings.warnMeters
+        val problem = when {
+            !driving || !settings.dashcam || !unlocked -> null
+            !cameraTypeGranted -> "Dashcam nenahrává, otevřete aplikaci a povolte kameru"
+            hot -> "Dashcam nenahrává, telefon se přehřívá"
+            !dashcamStorage.hasSpace() -> "Dashcam nenahrává, v telefonu dochází místo"
+            else -> null
+        }
+        if (problem != dashcamProblem) {
+            dashcamProblem = problem
+            if (problem != null) {
+                event(problem)
+                notifyAlert(problem, null)
+            }
+        }
+        val dashcamOn = driving && settings.dashcam && unlocked && problem == null
+        val jobs = CameraJobs(signsOn, dashcamOn, audio = dashcamOn && settings.dashcamAudio && microphoneTypeGranted)
+        val dashcamMinutes = settings.dashcamMinutes
+        senseImpacts(dashcamOn)
         val radioOn = driving && settings.radio && (Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_SCAN))
         // Only on a real ride, because the phone loses its normal Wi-Fi connection meanwhile.
-        val monitorOn = driving && riding && settings.radio && settings.root && settings.monitor
+        val network = getSystemService(ConnectivityManager::class.java).let { it.getNetworkCapabilities(it.activeNetwork) }
+        val onWifi = network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val hotspotNear = LinkState.flow.value.connected && network?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) != true
+        val monitorOn = driving && riding && settings.radio && settings.root && settings.monitor &&
+            mayCaptureWifi(capturing, onWifi, SystemClock.elapsedRealtime() - ridingSince, hotspotNear)
+        capturing = monitorOn
+        val rootEnabled = settings.root
         ContextCompat.getMainExecutor(this).execute {
             if (mode == Mode.OFF) return@execute
-            if (signsOn) signs.start() else signs.stop()
-            if (radioOn) radio.start(asRoot = settings.root) else radio.stop()
+            roadCamera.configure(jobs, dashcamMinutes)
+            if (radioOn) radio.start(asRoot = rootEnabled) else radio.stop()
             if (monitorOn) monitor.start() else monitor.stop()
         }
-        WatchState.flow.update { it.copy(signCameraOn = signsOn) }
+        WatchState.flow.update { it.copy(signCameraOn = signsOn, internet = network?.label()) }
+    }
+
+    private fun senseImpacts(on: Boolean) {
+        if (on == sensingImpacts) return
+        sensingImpacts = on
+        if (!on) {
+            sensors.unregisterListener(impactListener)
+            return
+        }
+        val sensor = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) ?: return
+        sensors.registerListener(impactListener, sensor, SensorManager.SENSOR_DELAY_GAME, worker)
+    }
+
+    private fun onIncident(what: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (!sensingImpacts || now - lastIncidentAt < INCIDENT_COOLDOWN_MS) return
+        lastIncidentAt = now
+        event("$what, ukládám video")
+        ContextCompat.getMainExecutor(this).execute { if (mode != Mode.OFF) roadCamera.onIncident() }
     }
 
     private fun onLocation(location: Location) {
@@ -360,35 +507,43 @@ class WatchService : LifecycleService() {
         val now = SystemClock.elapsedRealtime()
         lastFix = fix
         lastFixAt = now
+        dashcamStorage.addTrackPoint(TrackPoint(System.currentTimeMillis(), fix.lat, fix.lon, fix.speedKph.roundToInt()))
+        if (incidents.onSpeed(fix.speedMps, fix.timeMs)) onIncident("Prudké brzdění")
         if (fix.speedMps >= MOVING_MPS) {
             lastMovementAt = now
             gpsLostSaid = false
         }
         if (!riding && fix.speedMps >= RIDING_MPS) {
             riding = true
+            ridingSince = now
+            if (settings.screen == ScreenMode.DRIVE) lightUp()
             applyDetectors()
         }
         reloadIfMoved(fix)
 
+        roadLimit = limits.onFix(fix)
+        val tooFast = speeding.onFix(fix, roadLimit, settings.speedingMargin)
         val change = section.onFix(fix, loaded)
         watchCameras(fix)
         when (change) {
             null -> Unit
             SectionEvent.Started -> {
                 event("Začátek úsekového měření")
-                if (settings.voice) announcer.say(R.raw.v_section_start)
+                announcer.say(R.raw.v_section_start)
             }
             is SectionEvent.Ended -> {
                 val limit = change.limitKph?.let { " (limit $it)" }.orEmpty()
                 event("Konec úseku, průměr ${change.averageKph.roundToInt()} km/h$limit")
-                if (settings.voice) announcer.say(R.raw.v_section_end)
+                announcer.say(R.raw.v_section_end)
             }
-            SectionEvent.AverageTooHigh -> if (settings.voice) announcer.say(R.raw.v_average_high, beeps = 2)
+            SectionEvent.AverageTooHigh -> announcer.say(R.raw.v_average_high, beeps = 2)
         }
+        // Inside a section the average is what counts and it has a warning of its own.
+        if (tooFast && section.averageKph == null) announcer.say(R.raw.v_slow_down, beeps = 3)
     }
 
     private fun watchCameras(fix: Fix) {
-        val ahead = engine.ahead(fix, loaded)
+        val ahead = engine.ahead(fix, loaded.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) })
         engine.onFix(fix, ahead, covered = section::covers)?.let(::alert)
         publish(ahead)
     }
@@ -405,7 +560,9 @@ class WatchService : LifecycleService() {
         val meters = (alert.distance / 10).roundToInt() * 10
         val text = "${camera.kind.label()} za $meters m" + camera.limitKph?.let { ", limit $it" }.orEmpty()
         event(text)
-        if (settings.voice) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding)
+        if (settings.screen != ScreenMode.MANUAL) lightUp()
+        val quiet = settings.quietAtLimit && camera.limitKph != null && !alert.speeding
+        if (!quiet) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding)
         val hide = PendingIntent.getService(
             this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -413,12 +570,27 @@ class WatchService : LifecycleService() {
         notifyAlert(text, NotificationCompat.Action(0, "Není tu", hide))
     }
 
+    /** Wakes the screen and brings the map up. The app keeps it on while driving. */
+    private fun lightUp() {
+        val power = getSystemService(PowerManager::class.java)
+        if (power.isInteractive && MainActivity.visible) return
+        @Suppress("DEPRECATION") // The replacement works only for activities, not for services.
+        power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "RadarWatch:screen")
+            .acquire(SCREEN_MS)
+        if (MainActivity.visible) return
+        if (canDrawOverlays(this)) {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } else if (settings.root) {
+            thread { RootOps.openApp(this) }
+        }
+    }
+
     private fun onRadioHit(maker: String, mac: String) {
         val now = SystemClock.elapsedRealtime()
         if (mode != Mode.DRIVING || now - (radioHits[mac] ?: -RADIO_COOLDOWN_MS) < RADIO_COOLDOWN_MS) return
         radioHits[mac] = now
         event("Vysílač $maker v dosahu ($mac)")
-        if (settings.voice) announcer.say(R.raw.v_radio, beeps = 1)
+        announcer.say(R.raw.v_radio, beeps = 1)
         notifyAlert("V dosahu vysílá technika $maker", null)
     }
 
@@ -427,7 +599,7 @@ class WatchService : LifecycleService() {
         if (mode != Mode.DRIVING || now - lastSignAt < SIGN_COOLDOWN_MS) return
         lastSignAt = now
         event("Kamera přečetla ceduli měření rychlosti")
-        if (settings.voice) announcer.say(R.raw.v_sign, beeps = 1)
+        announcer.say(R.raw.v_sign, beeps = 1)
         notifyAlert("Cedule měření rychlosti", null)
     }
 
@@ -445,7 +617,7 @@ class WatchService : LifecycleService() {
         )
         loadedAt = null
         event("Radar uložen")
-        if (settings.voice) announcer.say(R.raw.v_saved)
+        announcer.say(R.raw.v_saved)
     }
 
     private fun hide(id: String) {
@@ -487,18 +659,20 @@ class WatchService : LifecycleService() {
     private fun publish(ahead: List<CameraAhead> = emptyList()) {
         val fix = lastFix
         val around = if (fix == null) emptyList() else loaded.filter {
-            distanceMeters(fix.lat, fix.lon, it.lat, it.lon) <= AlertEngine.AHEAD_METERS
+            distanceMeters(fix.lat, fix.lon, it.lat, it.lon) <= MAP_METERS
         }
         WatchState.flow.update {
             it.copy(
                 mode = mode, fix = fix, ahead = ahead, around = around,
                 gpsOff = !gpsEnabled(),
                 sectionAverageKph = section.averageKph, sectionLimitKph = section.limitKph,
+                sectionAdviceKph = section.adviceKph,
+                roadLimitKph = roadLimit,
             )
         }
-        val text = statusText()
-        if (text != shownStatus) {
-            shownStatus = text
+        val status = statusText() to WatchState.flow.value.dashcamRecording
+        if (status != shownStatus) {
+            shownStatus = status
             getSystemService(NotificationManager::class.java).notify(ID_STATUS, statusNotification())
         }
     }
@@ -526,6 +700,9 @@ class WatchService : LifecycleService() {
             .setContentIntent(openApp())
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, "Radar tady", serviceAction(1, ACTION_REPORT))
+            .apply {
+                if (WatchState.flow.value.dashcamRecording) addAction(0, "Uložit video", serviceAction(4, ACTION_SAVE_DASHCAM))
+            }
             .addAction(0, "Vypnout", serviceAction(2, ACTION_STOP))
             .build()
 
@@ -556,6 +733,7 @@ class WatchService : LifecycleService() {
         const val ACTION_STOP = "stop"
         const val ACTION_REPORT = "report"
         const val ACTION_UPDATE = "update"
+        const val ACTION_SAVE_DASHCAM = "save_dashcam"
         private const val ACTION_HIDE = "hide"
         private const val EXTRA_CAMERA = "camera"
         private const val TAG = "RadarWatch"
@@ -578,6 +756,10 @@ class WatchService : LifecycleService() {
         private const val HIDE_METERS = 60.0
         private const val REPORT_MAX_AGE_MS = 15_000L
         private const val SIGN_COOLDOWN_MS = 60_000L
+        private const val SCREEN_MS = 15_000L
+        private const val APP_REPORT_COOLDOWN_MS = 2 * 60_000L
+        const val MAP_METERS = 10_000.0
+        private const val INCIDENT_COOLDOWN_MS = 60_000L
         private const val RADIO_COOLDOWN_MS = 10 * 60_000L
 
         private val LEGAL_WARNINGS = mapOf(
@@ -589,10 +771,44 @@ class WatchService : LifecycleService() {
         fun intent(context: Context, action: String? = null): Intent =
             Intent(context, WatchService::class.java).setAction(action)
 
+        @Volatile private var running: WatchService? = null
+
+        /**
+         * Applies changed settings and [action] on behalf of the linked phone. A running service is asked
+         * directly, because a new start from the background would take the camera away from it. Blocks.
+         */
+        fun command(context: Context, settings: Settings, action: String?): Boolean {
+            val service = running
+            if (service != null && !(settings.root && service.lacksSensors())) {
+                service.perform(action)
+                return true
+            }
+            if (settings.root) return RootOps.startWatching(context, action)
+            return try {
+                start(context, action)
+                true
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Android refused a start from the background", e)
+                false
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, WatchService::class.java))
+        }
+
         fun start(context: Context, action: String? = null) {
             ContextCompat.startForegroundService(context, intent(context, action))
         }
     }
+}
+
+private fun NetworkCapabilities.label(): String? = when {
+    !hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> null
+    hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi‑Fi nebo hotspot"
+    hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "Bluetooth"
+    hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobilní data"
+    else -> "připojeno"
 }
 
 fun CameraKind.label(): String = when (this) {

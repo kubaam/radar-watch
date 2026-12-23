@@ -1,8 +1,10 @@
 package com.ambry.radarwatch.service
 
+import android.content.ComponentName
 import android.content.Context
 import android.util.Log
 import com.ambry.radarwatch.R
+import com.ambry.radarwatch.ui.MainActivity
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -53,6 +55,27 @@ object RootOps {
         """.trimIndent(),
     )
 
+    fun allowAppReports(context: Context, allow: Boolean): Boolean = run(
+        "cmd notification ${if (allow) "allow_listener" else "disallow_listener"} " +
+            ComponentName(context, AppReportListener::class.java).flattenToString(),
+    )
+
+    /** Replaces this very app, so the process usually ends before the answer comes. */
+    fun install(apk: File, timeoutSeconds: Long): Boolean =
+        run("cat '${apk.path}' | pm install -r -S ${apk.length()}", timeoutSeconds)
+
+    fun switchWifiOn(): Boolean = run("cmd wifi set-wifi-enabled enabled")
+
+    /** Unlike a start from our own background process, this one lets the service use the camera. */
+    fun startWatching(context: Context, action: String?): Boolean = run(
+        "am start-foreground-service -n " + ComponentName(context, WatchService::class.java).flattenToString() +
+            action?.let { " -a $it" }.orEmpty(),
+    )
+
+    /** Android does not let apps open themselves from the background. */
+    fun openApp(context: Context): Boolean =
+        run("am start -n " + ComponentName(context, MainActivity::class.java).flattenToString())
+
     fun switchLocationOn(): Boolean = run("cmd location set-location-enabled true")
 
     /** Tells the watchdog whether the user wants the service running. */
@@ -83,7 +106,7 @@ object RootOps {
         null
     }
 
-    private fun run(script: String): Boolean {
+    private fun run(script: String, timeoutSeconds: Long = 30): Boolean {
         val process = try {
             ProcessBuilder("su").redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
         } catch (e: IOException) {
@@ -92,7 +115,7 @@ object RootOps {
         }
         try {
             process.outputStream.bufferedWriter().use { it.write(script + "\n") }
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 Log.w(TAG, "Root shell timed out")
                 return false
             }

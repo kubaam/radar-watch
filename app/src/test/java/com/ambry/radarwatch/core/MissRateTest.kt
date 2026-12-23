@@ -3,10 +3,12 @@ package com.ambry.radarwatch.core
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.Random
 import java.util.zip.GZIPInputStream
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /**
@@ -14,10 +16,17 @@ import kotlin.math.sqrt
  * noisy 1 Hz GPS and counts cameras that were passed without a timely warning.
  */
 class MissRateTest {
+    private companion object {
+        const val SETTLING_METERS = 60.0
+    }
+
     /** How badly the driver and the receiver behave. Outages last eight seconds. */
     private class Conditions(val name: String, val seed: Long, val speedFactor: Double, val noise: Double, val outagesPerMinute: Double)
 
-    private class Vertex(val lat: Double, val lon: Double, val speedMps: Double)
+    private class Vertex(val lat: Double, val lon: Double, val kph: Int, val limitKnown: Boolean) {
+        val speedMps = kph / 3.6
+    }
+
     private class Route(val target: GeoPoint, val main: Boolean, val road: List<Vertex>)
 
     private val cameras = Parsers.mapAtlas(File("src/main/assets/mapatlas_cz.geojson").readText()) +
@@ -37,7 +46,7 @@ class MissRateTest {
             val (lat, lon, main, road) = line.split(";")
             Route(GeoPoint(lat.toDouble(), lon.toDouble()), main == "1", road.split(" ").map {
                 val (a, b, kph) = it.split(",")
-                Vertex(a.toDouble(), b.toDouble(), kph.toDouble() / 3.6)
+                Vertex(a.toDouble(), b.toDouble(), kph.substringBefore('.').toInt(), limitKnown = '.' !in kph)
             })
         }
 
@@ -93,6 +102,47 @@ class MissRateTest {
         // Nothing can help when the car also turns while GPS is silent, so a few remain.
         val withOutages = missesUnder(Conditions("outages", 5, 1.2, 1.7, 1.0))
         assertTrue("missed $withOutages cameras during outages", withOutages <= 12)
+    }
+
+    @Test
+    fun `the shown speed limit belongs to the road`() {
+        val file = RoadFile(ByteBuffer.wrap(File("src/main/assets/limits_cz.bin").readBytes()))
+        val random = Random(6)
+        var right = 0
+        var wrong = 0
+        var blank = 0
+        var borrowed = 0
+        var rightlyBlank = 0
+        for (route in routes().filter { it.road.size > 1 }) {
+            val filter = FixFilter()
+            val limits = RoadLimits(file)
+            for ((at, speed, time) in drive(route.road, random, Conditions("limits", 6, 1.0, 1.7, 0.0))) {
+                val fix = filter.accept(at.lat, at.lon, time, 8.0, speed, null) ?: continue
+                val shown = limits.onFix(fix)
+                val here = route.road.zipWithNext().filter { (a, b) -> metersToRoad(at, a, b) < SETTLING_METERS }
+                    .map { (a, _) -> a.kph to a.limitKnown }.distinct()
+                // Right after a change the old limit is still shown for a moment.
+                val (truth, known) = here.singleOrNull() ?: continue
+                if (time < 5_000) continue
+                when {
+                    !known -> if (shown == null) rightlyBlank++ else borrowed++
+                    shown == null -> blank++
+                    shown == truth -> right++
+                    else -> wrong++
+                }
+            }
+        }
+        println("LIMITS right=$right wrong=$wrong blank=$blank, road without a limit: blank=$rightlyBlank borrowed=$borrowed")
+        assertTrue("wrong $wrong of $right", wrong < right * 0.02)
+        assertTrue("blank $blank of $right", blank < right * 0.05)
+    }
+
+    private fun metersToRoad(at: GeoPoint, a: Vertex, b: Vertex): Double {
+        val east = METERS_PER_DEGREE * cos(Math.toRadians(at.lat))
+        val (ax, ay) = (a.lon - at.lon) * east to (a.lat - at.lat) * METERS_PER_DEGREE
+        val (dx, dy) = (b.lon - a.lon) * east to (b.lat - a.lat) * METERS_PER_DEGREE
+        val part = (-(ax * dx + ay * dy) / (dx * dx + dy * dy).coerceAtLeast(0.01)).coerceIn(0.0, 1.0)
+        return hypot(ax + part * dx, ay + part * dy)
     }
 
     private fun missesUnder(conditions: Conditions): Int {
