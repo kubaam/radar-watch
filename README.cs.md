@@ -187,6 +187,10 @@ Směr měření v datech není spolehlivý: `facingDeg` z MapAtlas souhlasí se 
 
 V Česku jsou upozornění podle databáze povolená, zakázané jsou rušičky (antiradary). V Německu, Švýcarsku a Francii platí omezení nebo zákaz, aplikace na ně po přihlášení do tamní sítě upozorní, ale nevypne se.
 
+## Licence
+
+Kód je pod [GPL-3.0](LICENSE): používejte ho, upravujte a šiřte, svou verzi ale nechte otevřenou pod stejnou licencí. Přibalená data o radarech a mapa mají vlastní licence podle tabulky výše.
+
 ## Sestavení
 
 Potřebuje JDK 17 a Android SDK 34.
