@@ -75,7 +75,7 @@ import com.ambry.radarwatch.service.WatchState
 import com.ambry.radarwatch.service.label
 import kotlin.math.roundToInt
 
-/** Where this phone reads reports from other drivers. */
+/** Where this phone reads reports from other drivers; null in the standard APK, which cannot. */
 data class LiveSources(val notifications: Boolean = false, val screen: Boolean = false)
 
 /** Status bar and the usual sign on top of the map; measuring the sign would rescale the map with every change of it. */
@@ -139,7 +139,7 @@ fun WatchScreen(
     display: Display,
     message: String?,
     rootBusy: Boolean,
-    sources: LiveSources,
+    sources: LiveSources?,
     link: LinkView,
     version: String,
     update: UpdateState,

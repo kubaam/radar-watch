@@ -67,29 +67,6 @@
             android:foregroundServiceType="connectedDevice" />
 
         <service
-            android:name=".service.AppReportListener"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
-        <service
-            android:name=".service.ScreenReportReader"
-            android:exported="true"
-            android:label="@string/screen_reader_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/screen_reader" />
-        </service>
-
-        <service
             android:name=".service.WatchTile"
             android:exported="true"
             android:icon="@drawable/ic_radar"

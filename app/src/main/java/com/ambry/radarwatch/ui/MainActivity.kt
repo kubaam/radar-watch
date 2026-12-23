@@ -49,6 +49,7 @@ import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.service.AppUpdater
 import com.ambry.radarwatch.service.LinkService
 import com.ambry.radarwatch.service.LinkState
+import com.ambry.radarwatch.service.READS_OTHER_APPS
 import com.ambry.radarwatch.service.RootOps
 import com.ambry.radarwatch.service.ScreenReportReader
 import com.ambry.radarwatch.service.WatchService
@@ -198,7 +199,7 @@ class MainActivity : ComponentActivity() {
                 display = display,
                 message = message ?: link.message.takeIf { controller },
                 rootBusy = rootBusy,
-                sources = LiveSources(options.appReports, readsScreens),
+                sources = if (READS_OTHER_APPS) LiveSources(options.appReports, readsScreens) else null,
                 link = LinkView(linked, controller, link.connected, link.version),
                 version = version,
                 update = update,

@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.IntentCompat
+import com.ambry.radarwatch.BuildConfig
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.Release
 import com.ambry.radarwatch.core.isNewer
@@ -43,6 +44,9 @@ data class UpdateState(
     val busy: Boolean = false,
     val message: String? = null,
 )
+
+/** Only the full APK may read notifications and the screen of navigation apps. */
+const val READS_OTHER_APPS = BuildConfig.FLAVOR == "full"
 
 /**
  * Keeps the app up to date from GitHub releases. Android accepts an update only when it is signed with the
@@ -74,7 +78,7 @@ object AppUpdater {
         val due = now - settings.updateCheckedAt !in 0..CHECK_MS && SystemClock.elapsedRealtime() >= retryAt
         if ((force || due) && online(app)) {
             try {
-                val release = parseRelease(request(LATEST) { it.bufferedReader().readText() })
+                val release = parseRelease(request(LATEST) { it.bufferedReader().readText() }, READS_OTHER_APPS)
                 if (release != null && isNewer(release.version, apk?.let(::versionOf) ?: installedVersion(app))) {
                     apk = download(app, release)
                     log(app, tr("Aktualizace ${release.version} je stažená", "Update ${release.version} is downloaded"))

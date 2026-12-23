@@ -53,7 +53,7 @@ internal fun WindowInsets.bottomOnly(): WindowInsets = only(WindowInsetsSides.Bo
 
 @Composable
 internal fun SettingsScreen(
-    options: Options, display: Display, state: WatchState, message: String?, rootBusy: Boolean, sources: LiveSources, link: LinkView,
+    options: Options, display: Display, state: WatchState, message: String?, rootBusy: Boolean, sources: LiveSources?, link: LinkView,
     version: String, update: UpdateState, events: List<Pair<Long, String>>, actions: Actions, phone: PhoneActions, close: () -> Unit,
 ) {
     val first: @Composable () -> Unit = {
@@ -137,11 +137,13 @@ private fun WarningCard(options: Options, actions: Actions) = Card(tr("Varován�
 }
 
 @Composable
-private fun LiveCard(options: Options, state: WatchState, sources: LiveSources, link: LinkView, actions: Actions, phone: PhoneActions) =
+private fun LiveCard(options: Options, state: WatchState, sources: LiveSources?, link: LinkView, actions: Actions, phone: PhoneActions) =
     Card(tr("Živé hlídky", "Live patrols")) {
-        val where = if (link.controller) tr("Navigace běží v tomto telefonu, varuje dash telefon.", "The navigation runs in this phone, the dash phone warns.") else tr("Navigace musí běžet v tomto telefonu.", "The navigation must run in this phone.")
-        Option(tr("Z obrazovky Waze a dalších navigací", "From the screen of Waze and other navigation"), tr("Přečte varování, když je navigace vidět. $where", "Reads warnings while the navigation is visible. $where"), sources.screen, true, phone.setScreenReports)
-        Option(tr("Z oznámení navigací", "From navigation notifications"), tr("Funguje i s navigací na pozadí, pokud oznámení o hlídce posílá.", "Works with the navigation in the background too, if it sends notifications about patrols."), sources.notifications, true, phone.setAppReports)
+        if (sources != null) {
+            val where = if (link.controller) tr("Navigace běží v tomto telefonu, varuje dash telefon.", "The navigation runs in this phone, the dash phone warns.") else tr("Navigace musí běžet v tomto telefonu.", "The navigation must run in this phone.")
+            Option(tr("Z obrazovky Waze a dalších navigací", "From the screen of Waze and other navigation"), tr("Přečte varování, když je navigace vidět. $where", "Reads warnings while the navigation is visible. $where"), sources.screen, true, phone.setScreenReports)
+            Option(tr("Z oznámení navigací", "From navigation notifications"), tr("Funguje i s navigací na pozadí, pokud oznámení o hlídce posílá.", "Works with the navigation in the background too, if it sends notifications about patrols."), sources.notifications, true, phone.setAppReports)
+        }
         if (link.controller && state.hiddenCount == null) return@Card // The dash phone is not connected or too old for groups.
         Column(Modifier.padding(top = 10.dp)) {
             Labeled(

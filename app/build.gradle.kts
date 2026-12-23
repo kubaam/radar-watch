@@ -11,8 +11,8 @@ android {
         applicationId = "com.ambry.radarwatch"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -22,7 +22,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    buildTypes {
+        // The key that installed phones already trust. Another one would make every update fail.
+        release { signingConfig = signingConfigs.getByName("debug") }
+    }
+    // Google Play Protect blocks a downloaded APK that can read notifications or the screen, so only "full" can.
+    flavorDimensions += "reading"
+    productFlavors {
+        create("standard") { isDefault = true }
+        create("full")
+    }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     testOptions { unitTests.isReturnDefaultValues = true } // Log does nothing in tests on the computer.
     androidResources { noCompress += listOf("pcm", "bin") }

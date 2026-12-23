@@ -16,10 +16,25 @@ if [ -n "$last" ]; then
     lastcode="$(git show "$last:app/build.gradle.kts" | sed -n 's/.*versionCode = \([0-9]*\).*/\1/p')"
     [ "$code" -gt "$lastcode" ] || { echo "versionCode must be higher than $lastcode of $last"; exit 1; }
 fi
-wsl.exe bash tools/build-wsl.sh testDebugUnitTest lintDebug assembleDebug
-apk="out/radar-watch-$version.apk"
-cp out/app-debug.apk "$apk"
+wsl.exe bash tools/build-wsl.sh testFullDebugUnitTest lintStandardDebug assembleRelease
+standard="out/radar-watch-$version-standard.apk"
+full="out/radar-watch-$version-full.apk"
+cp out/app-standard-release.apk "$standard"
+cp out/app-full-release.apk "$full"
 # shellcheck disable=SC2016 # Expanded inside WSL.
-signer="$(wsl.exe -e bash -c '"$(ls ~/android-sdk/build-tools/*/apksigner | tail -1)" verify --print-certs "$0"' "$apk")"
-[[ "$signer" == *"$SIGNER"* ]] || { echo "The APK is signed with a different key"; exit 1; }
-gh release create "v$version" "$apk" --target "$(git rev-parse HEAD)" --title "Radar Watch $version" --notes "$notes"
+manifest="$(wsl.exe -e bash -c '"$(ls ~/android-sdk/build-tools/*/aapt2 | tail -1)" dump xmltree --file AndroidManifest.xml "$0"' "$standard")"
+[[ "$manifest" == *radarwatch* ]] || { echo "Cannot read the manifest"; exit 1; }
+if grep -qE 'debuggable.*true|NOTIFICATION_LISTENER|ACCESSIBILITY|_SMS' <<< "$manifest"; then
+    echo "Play Protect would block the standard APK"
+    exit 1
+fi
+for apk in "$full" "$standard"; do
+    # shellcheck disable=SC2016 # Expanded inside WSL.
+    signer="$(wsl.exe -e bash -c '"$(ls ~/android-sdk/build-tools/*/apksigner | tail -1)" verify --print-certs "$0"' "$apk")"
+    [[ "$signer" == *"$SIGNER"* ]] || { echo "The APK is signed with a different key"; exit 1; }
+done
+gh release create "v$version" "$full" "$standard" --draft --target "$(git rev-parse HEAD)" --title "Radar Watch $version" --notes "$notes"
+# Versions up to 1.4.0 update to the first APK, and only the full one keeps everything they can do. GitHub sorts by name.
+first="$(gh api repos/kubaam/radar-watch/releases --jq ".[] | select(.tag_name == \"v$version\") | .assets[0].name")"
+[ "$first" = "$(basename "$full")" ] || { echo "The first APK is '$first', the release stays a draft"; exit 1; }
+gh release edit "v$version" --draft=false --latest

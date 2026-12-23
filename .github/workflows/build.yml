@@ -19,4 +19,4 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
-      - run: ./gradlew --console=plain testDebugUnitTest lintDebug assembleDebug
+      - run: ./gradlew --console=plain testFullDebugUnitTest lintStandardDebug assembleRelease
