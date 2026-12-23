@@ -6,6 +6,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -67,6 +68,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -112,12 +114,17 @@ data class LinkView(
 ) {
     /** Up to 1.4.1 the dash phone could save only the whole buffer. */
     val savesMinutes: Boolean get() = !controller || isNewer(version ?: "0", "1.4.1")
+
+    /** Up to 1.5.0 the dash phone would ignore it without a word. */
+    val reportsTraffic: Boolean get() = !controller || isNewer(version ?: "0", "1.5.0")
 }
 
 class Actions(
     val toggleWatching: () -> Unit,
     val report: () -> Unit,
     val reportPatrol: () -> Unit,
+    /** One of [CameraKind.TRAFFIC]. */
+    val reportTraffic: (CameraKind) -> Unit,
     /** Takes the id of the camera that is not there. */
     val hide: (String) -> Unit,
     val restoreHidden: () -> Unit,
@@ -129,6 +136,7 @@ class Actions(
     val setQuietAtLimit: (Boolean) -> Unit,
     val setWarnSignals: (Boolean) -> Unit,
     val setWarnZones: (Boolean) -> Unit,
+    val setWarnTraffic: (Boolean) -> Unit,
     val setWarnMeters: (Int) -> Unit,
     val setSpeedingMargin: (Int) -> Unit,
     val setScreen: (ScreenMode) -> Unit,
@@ -488,7 +496,7 @@ private fun CameraAhead.detail(): String = listOfNotNull(
         Side.RIGHT -> tr("vpravo", "right")
         null -> null
     },
-    when (measured) {
+    if (camera.kind.isTraffic) null else when (measured) {
         Measured.THIS_WAY -> tr("měří váš směr", "measures your way")
         Measured.BOTH_WAYS -> tr("měří oba směry", "measures both ways")
         // Better than to look sure: it may be there for the opposite traffic.
@@ -532,6 +540,20 @@ private fun DriveButtons(options: Options, state: WatchState, link: LinkView, ac
         BigButton(tr("Zapnout hlídání", "Start watching"), SignBlue, size.fillMaxWidth(), true, onClick = actions.toggleWatching)
         return
     }
+    var traffic by remember { mutableStateOf(false) }
+    if (traffic) {
+        LaunchedEffect(Unit) {
+            delay(8_000)
+            traffic = false
+        }
+        for (row in (CameraKind.TRAFFIC + null).chunked(3)) Row(horizontalArrangement = gap) {
+            for (kind in row) TrafficButton(kind, Modifier.weight(1f).height(if (compact) 48.dp else 64.dp)) {
+                traffic = false
+                kind?.let(actions.reportTraffic)
+            }
+        }
+        return
+    }
     // An older dash phone would ignore the patrol without a word.
     if (state.hiddenCount != null && reports) Row(horizontalArrangement = gap) {
         BigButton(if (compact) tr("Hlídka", "Patrol") else tr("Hlídka tady", "Patrol here"), SignBlue, size.weight(1f), state.fix != null, CameraKind.PATROL, actions.reportPatrol)
@@ -552,5 +574,29 @@ private fun DriveButtons(options: Options, state: WatchState, link: LinkView, ac
         } else {
             BigButton(tr("Vypnout", "Turn off"), Verge, size.weight(1f), true, onClick = actions.toggleWatching)
         }
+        if (reports && link.reportsTraffic) FilledIconButton(
+            { traffic = true }, Modifier.size(if (compact) 48.dp else 60.dp), state.fix != null, RoundedCornerShape(16.dp),
+            IconButtonDefaults.filledIconButtonColors(Verge, SignWhite),
+        ) { KindIcon(CameraKind.HAZARD, 32.dp, Modifier.semantics { contentDescription = tr("Nahlásit dopravu", "Report traffic") }) }
+    }
+}
+
+/** What to report, or the way back for null. */
+@Composable
+private fun TrafficButton(kind: CameraKind?, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.background(Verge, RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick).padding(4.dp),
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        if (kind != null) KindIcon(kind, 24.dp)
+        val label = when (kind) {
+            CameraKind.HAZARD -> tr("Překážka", "Hazard")
+            CameraKind.JAM -> tr("Kolona", "Jam")
+            CameraKind.WORKS -> tr("Práce", "Works")
+            CameraKind.CLOSED -> tr("Uzavírka", "Closed")
+            null -> tr("Zpět", "Back")
+            else -> kind.label()
+        }
+        Text(label, color = SignWhite, fontSize = if (kind == null) 15.sp else 12.sp, lineHeight = 14.sp, maxLines = 1)
     }
 }

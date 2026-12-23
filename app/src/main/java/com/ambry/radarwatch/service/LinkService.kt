@@ -29,6 +29,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.AlertEngine
+import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.GroupCode
 import com.ambry.radarwatch.core.LinkCode
@@ -446,6 +447,7 @@ class LinkService : Service() {
             "quiet" -> settings.quietAtLimit = on
             "signals" -> settings.warnSignals = on
             "zones" -> settings.warnZones = on
+            "traffic" -> settings.warnTraffic = on
             "radio" -> settings.radio = on
             "monitor" -> settings.monitor = on
             "signs" -> if (!on || allowed(Manifest.permission.CAMERA)) settings.signs = on
@@ -499,7 +501,7 @@ class LinkService : Service() {
         private val ACTIONS = setOf(
             WatchService.ACTION_REPORT, WatchService.ACTION_PATROL, WatchService.ACTION_RESTORE, WatchService.ACTION_UPDATE,
             WatchService.ACTION_SAVE_DASHCAM,
-        ) + DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.map(WatchService::saveAction)
+        ) + DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.map(WatchService::saveAction) + CameraKind.TRAFFIC.map(WatchService::trafficAction)
         private val outbox = LinkedBlockingQueue<String>()
 
         /** Sends a command to the dash phone. */

@@ -92,7 +92,7 @@ class GroupFeedTest {
 
     @Test
     fun `patrols of the group arrive and continue after a dropout`() {
-        assertEquals("/${code.channel}/json?since=1h", requests.next())
+        assertEquals("/${code.channel}/json?since=4h", requests.next())
         assertTrue(online.next()!!)
         // Only the next connection gets this; the first one is cut by stopping it from the other side.
         val other = GroupCode.create()
@@ -104,7 +104,7 @@ class GroupFeedTest {
         }
         val second = GroupFeed(code, received::add, online::add, sent::add, url)
         try {
-            assertEquals("/${code.channel}/json?since=1h", requests.next())
+            assertEquals("/${code.channel}/json?since=4h", requests.next())
             assertEquals(patrol, received.next())
             assertNull("strangers must not be heard", received.poll(200, TimeUnit.MILLISECONDS))
             assertTrue(online.next()!!)

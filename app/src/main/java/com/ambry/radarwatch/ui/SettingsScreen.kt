@@ -141,6 +141,7 @@ private fun WarningCard(options: Options, actions: Actions) = Card(tr("Varován�
     )
     Option(tr("Kamery na semaforech", "Red-light cameras"), tr("Hlídají jízdu na červenou, některé i rychlost", "They watch for running a red light, some also for speed"), options.warnSignals, true, actions.setWarnSignals)
     Option(tr("Měřené úseky", "Speed check zones"), tr("Místa, kde smí stát mobilní radar", "Places where a mobile radar may stand"), options.warnZones, true, actions.setWarnZones)
+    Option(tr("Doprava od skupiny", "Traffic from the group"), tr("Nehody, překážky, kolony, práce a uzavírky ve vašem směru", "Accidents, hazards, jams, works and closed roads in your direction"), options.warnTraffic, true, actions.setWarnTraffic)
 }
 
 @Composable

@@ -31,7 +31,7 @@ class GroupFeed(
     private val hurry = Semaphore(0)
     private val sender = Executors.newSingleThreadExecutor()
 
-    /** Where to continue after a dropout: nothing newer than an hour may be lost. */
+    /** Where to continue after a dropout: nothing that is still believed may be lost. */
     private var since = FIRST_SINCE
     private val listener = thread(name = "group") { run() }
 
@@ -156,6 +156,6 @@ class GroupFeed(
     private companion object {
         const val TAG = "RadarWatch"
         const val MAX_OFFLINE_WAIT_MS = 20_000L
-        const val FIRST_SINCE = "1h"
+        const val FIRST_SINCE = "4h"
     }
 }

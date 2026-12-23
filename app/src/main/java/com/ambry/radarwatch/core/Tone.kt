@@ -24,6 +24,9 @@ enum class Tone(private val notes: List<Pair<Int, Int>>) {
     /** A quick chirp: done. */
     SAVED(listOf(1_320 to 60, 1_980 to 90)),
 
+    /** Down and up again: something is on the road. */
+    TRAFFIC(listOf(988 to 90, 0 to 50, 659 to 130, 0 to 50, 988 to 90)),
+
     /** Low and falling. */
     PROBLEM(listOf(520 to 200, 0 to 40, 390 to 320));
 
@@ -55,6 +58,7 @@ enum class Tone(private val notes: List<Pair<Int, Int>>) {
             CameraKind.SECTION -> SECTION
             CameraKind.ZONE -> NOTICE
             CameraKind.PATROL -> PATROL
+            CameraKind.ACCIDENT, CameraKind.HAZARD, CameraKind.JAM, CameraKind.WORKS, CameraKind.CLOSED -> TRAFFIC
         }
     }
 }

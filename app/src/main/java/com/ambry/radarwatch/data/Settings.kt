@@ -52,6 +52,7 @@ class Settings(context: Context) {
     var quietAtLimit by flag(false)
     var warnSignals by flag(true)
     var warnZones by flag(true)
+    var warnTraffic by flag(true)
 
     /** Code of the group that shares patrols, empty without one. */
     var group by text("")

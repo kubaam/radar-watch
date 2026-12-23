@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextMeasurer
@@ -57,6 +58,15 @@ internal fun DrawScope.drawKind(kind: CameraKind, at: Offset, radius: Float) = w
         disc(at, radius, WorkAmber)
         drawCameraBox(at, radius * 0.66f, Ink, WorkAmber)
     }
+    CameraKind.CLOSED -> {
+        // The Czech sign for a road closed in both directions.
+        drawCircle(SignWhite, radius, at)
+        drawCircle(SignRed, radius * 0.84f, at, style = Stroke(radius * 0.3f))
+    }
+    CameraKind.ACCIDENT, CameraKind.HAZARD, CameraKind.JAM, CameraKind.WORKS -> {
+        drawTriangle(at, radius)
+        drawTrouble(kind, at + Offset(0f, radius * 0.24f), radius * 0.4f)
+    }
     CameraKind.SPOT, CameraKind.VARIABLE -> {
         drawCircle(SignWhite, radius, at)
         drawCircle(SignRed, radius * 0.88f, at, style = Stroke(radius * 0.2f))
@@ -71,6 +81,45 @@ internal fun DrawScope.drawLimit(measurer: TextMeasurer, kind: CameraKind, limit
     val text = measurer.measure("$limit", TextStyle(Color.Black, (radius * if (limit > 99) 0.62f else 0.78f).toSp(), FontWeight.Bold))
     drawText(text, topLeft = Offset(at.x - text.size.width / 2f, at.y - text.size.height / 2f))
     drawKind(kind, at + Offset(radius * 0.86f, radius * 0.86f), radius * 0.56f)
+}
+
+/** A warning sign. */
+private fun DrawScope.drawTriangle(at: Offset, r: Float) {
+    fun triangle(size: Float) = Path().apply {
+        moveTo(at.x, at.y - size * 0.98f)
+        lineTo(at.x + size, at.y + size * 0.78f)
+        lineTo(at.x - size, at.y + size * 0.78f)
+        close()
+    }
+    drawPath(triangle(r), SignWhite)
+    drawPath(triangle(r), SignWhite, style = Stroke(r * 0.14f, join = StrokeJoin.Round))
+    drawPath(triangle(r * 0.84f), SignRed, style = Stroke(r * 0.22f, join = StrokeJoin.Round))
+}
+
+private fun DrawScope.drawTrouble(kind: CameraKind, at: Offset, r: Float) {
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+        drawLine(Ink, at + Offset(x1 * r, y1 * r), at + Offset(x2 * r, y2 * r), 0.28f * r, StrokeCap.Round)
+    when (kind) {
+        // Something that has burst.
+        CameraKind.ACCIDENT -> for (step in 0 until 4) {
+            val angle = step * Math.PI / 4
+            val (x, y) = kotlin.math.cos(angle).toFloat() * 0.8f to kotlin.math.sin(angle).toFloat() * 0.8f
+            line(-x, -y, x, y)
+        }
+        // One behind the other.
+        CameraKind.JAM -> for (row in -1..1) drawRoundRect(Ink, at + Offset(-0.5f * r - row * 0.12f * r, row * 0.62f * r - 0.22f * r), Size(r + row * 0.24f * r, 0.44f * r), CornerRadius(0.14f * r))
+        // A barrier with its feet.
+        CameraKind.WORKS -> {
+            drawRoundRect(Ink, at + Offset(-r, -0.45f * r), Size(2 * r, 0.6f * r), CornerRadius(0.08f * r))
+            for (x in listOf(-0.6f, 0f, 0.6f)) drawLine(WorkAmber, at + Offset((x - 0.12f) * r, 0.1f * r), at + Offset((x + 0.12f) * r, -0.4f * r), 0.2f * r)
+            line(-0.6f, 0.2f, -0.6f, 0.75f)
+            line(0.6f, 0.2f, 0.6f, 0.75f)
+        }
+        else -> {
+            line(0f, -0.95f, 0f, 0.2f)
+            drawCircle(Ink, 0.19f * r, at + Offset(0f, 0.72f * r))
+        }
+    }
 }
 
 private fun DrawScope.disc(at: Offset, radius: Float, color: Color) {

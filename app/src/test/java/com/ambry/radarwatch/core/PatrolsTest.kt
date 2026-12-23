@@ -72,4 +72,38 @@ class PatrolsTest {
             assertEquals(1, AlertEngine().ahead(fix, listOf(patrol.toCamera())).size)
         }
     }
+
+    @Test
+    fun `traffic is understood by new phones and skipped by old ones`() {
+        for (kind in CameraKind.TRAFFIC) {
+            val report = Patrol(kind, 50.0, 14.0, now, travelDeg = 90)
+            assertEquals(report, Patrol.decode(report.encode(), now))
+            assertFalse("versions up to 1.5 would announce a patrol", "\"kind\"" in report.encode())
+        }
+        assertNull(Patrol.decode("""{"traffic":"UFO","lat":1,"lon":1}""", now))
+        assertTrue("\"kind\"" in patrol.encode())
+    }
+
+    @Test
+    fun `trouble concerns only those who go the same way`() {
+        val accident = Patrol(CameraKind.ACCIDENT, 50.0, 14.0, now, travelDeg = 0).toCamera()
+        fun ahead(from: Double, heading: Double) = AlertEngine().ahead(Fix(from, 14.0, 25.0, heading, 1_000), listOf(accident)).size
+        assertEquals(1, ahead(49.99, 0.0))
+        assertEquals(0, ahead(50.01, 180.0))
+    }
+
+    @Test
+    fun `each kind of report has its own life`() {
+        val board = PatrolBoard()
+        board.add(patrol, now)
+        for (kind in listOf(CameraKind.ACCIDENT, CameraKind.JAM, CameraKind.WORKS)) assertTrue("$kind", board.add(Patrol(kind, 50.0, 14.0, now, travelDeg = 0), now))
+        assertTrue("the other direction is another queue", board.add(Patrol(CameraKind.JAM, 50.0, 14.0, now, travelDeg = 180), now))
+        assertFalse(board.add(Patrol(CameraKind.JAM, 50.0001, 14.0, now, travelDeg = 10), now))
+        fun kinds(minutes: Int) = board.cameras(now + minutes * 60_000L).map { it.kind }.toSet()
+        assertEquals(setOf(CameraKind.PATROL, CameraKind.ACCIDENT, CameraKind.WORKS), kinds(31))
+        assertEquals(setOf(CameraKind.WORKS), kinds(61))
+        board.add(Patrol(CameraKind.ACCIDENT, 50.0, 14.0, now + 62 * 60_000L), now + 62 * 60_000L)
+        board.add(Patrol(CameraKind.WORKS, 50.0, 14.0, now + 63 * 60_000L, gone = true), now + 63 * 60_000L)
+        assertEquals("the end of the works leaves the accident", setOf(CameraKind.ACCIDENT), kinds(64))
+    }
 }

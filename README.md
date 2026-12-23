@@ -23,6 +23,7 @@ No account, no ads, no Google services. Camera warnings work offline.
 - **Average-speed sections.** Tells you where one starts and ends.
 - **Only your road.** Follows the road network from the car, so after a turn the cameras of the old road fall silent. Shows the side of the road and the measured direction where the data know them.
 - **Live patrols for your group.** One tap warns everyone with the same code within seconds, end-to-end encrypted over [ntfy.sh](https://ntfy.sh).
+- **Traffic from your group.** Report an accident, hazard, jam, road works or a closed road in two taps. Only those who go the same way are warned.
 - **Dashcam.** Keeps the last minutes and saves them after an impact or hard braking.
 - **Private.** Cameras, limits and the map of Czechia are stored in the phone, nothing is fetched on the way unless you turn on the detailed background.
 - **Two phones.** An old phone in the car does the work, yours controls it over its hotspot.
@@ -75,7 +76,7 @@ The numbers cover only places **in the database**, and that is not complete: of 
 - **Tunnels:** the position is estimated for up to 30 seconds without GPS.
 - **Root (Magisk)** is optional. It revives the app when Android kills it, scans Wi‑Fi more often and lets the dashcam start in the background.
 - **Two phones:** the one in the car warns and records, the other shows the map and controls it. All sounds come from the speaker of the one in the car. They are linked by a code over the hotspot of the controlling phone, encrypted, so its Bluetooth stays free for the car radio. While driving, the dash phone sends a short Bluetooth LE signal; the other phone shows a notification and a Samsung routine can turn the hotspot on.
-- **Sounds:** every warning has its own. A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high.
+- **Sounds:** every warning has its own. A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high. Traffic has a melody of its own and the voice adds only the distance.
 - **Dashcam** records 1080p at 30 fps and saves the last 1, 3 or 5 minutes on demand. Clips are saved to `Movies/RadarWatch`, since Android 11 with speed and position as subtitles.
 - **Layout:** drag the edge of the panel, move and resize the dashcam window with your fingers, and set the size of icons and roads, the range of the map, the side of the panel and what is shown.
 - **Updates** come from GitHub releases, are verified and installed only after parking.

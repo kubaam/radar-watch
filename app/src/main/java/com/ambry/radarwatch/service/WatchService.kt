@@ -311,7 +311,7 @@ class WatchService : LifecycleService() {
         val patrol = Patrol(if (isPolice(text)) CameraKind.PATROL else CameraKind.REPORTED, at.lat, at.lon, now)
         // The start of a section or of a zone says nothing about a camera that stands there now.
         val known = WatchState.flow.value.ahead.map { it.camera }.find {
-            it.kind != CameraKind.SECTION && it.kind != CameraKind.ZONE &&
+            it.kind != CameraKind.SECTION && it.kind != CameraKind.ZONE && !it.kind.isTraffic &&
                 (it.kind == CameraKind.PATROL) == (patrol.kind == CameraKind.PATROL) &&
                 distanceMeters(it.lat, it.lon, at.lat, at.lon) < KNOWN_METERS
         }
@@ -346,6 +346,7 @@ class WatchService : LifecycleService() {
         DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.find { saveAction(it) == action }?.let { minutes ->
             ContextCompat.getMainExecutor(this).execute { roadCamera.saveClip(minutes) }
         }
+        CameraKind.TRAFFIC.find { trafficAction(it) == action }?.let { kind -> worker.post { reportTraffic(kind) } }
         when (action) {
             ACTION_REPORT -> worker.post(::report)
             ACTION_PATROL -> worker.post(::reportPatrol)
@@ -646,7 +647,7 @@ class WatchService : LifecycleService() {
 
     private fun watchCameras(fix: Fix) {
         val known = loaded + patrols.cameras(System.currentTimeMillis())
-        val ahead = engine.ahead(fix, known.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) }, roadAhead)
+        val ahead = engine.ahead(fix, known.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) && (settings.warnTraffic || !it.kind.isTraffic) }, roadAhead)
         engine.onFix(fix, ahead, covered = section::covers)?.let(::alert)
         publish(ahead, hidePrompt.onFix(ahead, fix.timeMs))
     }
@@ -661,7 +662,7 @@ class WatchService : LifecycleService() {
 
     private fun alert(alert: CameraAlert) {
         val camera = alert.camera
-        trip.onWarning(camera)
+        if (!camera.kind.isTraffic) trip.onWarning(camera)
         val meters = (alert.distance / 10).roundToInt() * 10
         val text = tr("${camera.kind.label()} za $meters m", "${camera.kind.label()} in $meters m") + camera.limitKph?.let { ", limit $it" }.orEmpty()
         event(text)
@@ -725,6 +726,15 @@ class WatchService : LifecycleService() {
         announcer.say(Tone.SAVED)
     }
 
+    private fun reportTraffic(kind: CameraKind) {
+        val fix = freshFix() ?: return
+        val report = Patrol(kind, fix.lat, fix.lon, System.currentTimeMillis(), travelDeg = fix.bearing?.roundToInt()?.mod(360))
+        patrols.add(report, report.atMs)
+        group?.send(report)
+        event(tr("Uloženo: ${kind.label()}", "Saved: ${kind.label()}"))
+        announcer.say(Tone.SAVED)
+    }
+
     private fun report() {
         val fix = freshFix() ?: return
         db.addReport(
@@ -746,12 +756,22 @@ class WatchService : LifecycleService() {
     private fun hide(id: String) {
         val patrol = patrols.find(id)
         val camera = patrol?.toCamera() ?: loaded.find { it.id == id } ?: return
+        if (patrol != null && patrol.kind.isTraffic) {
+            val gone = patrol.copy(atMs = System.currentTimeMillis(), gone = true)
+            patrols.add(gone, gone.atMs)
+            group?.send(gone)
+            hidePrompt.clear()
+            getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
+            event(tr("Už neplatí: ${patrol.kind.label()}", "Over: ${patrol.kind.label()}"))
+            lastFix?.let(::watchCameras)
+            return
+        }
         fun isHere(other: SpeedCamera) = distanceMeters(other.lat, other.lon, camera.lat, camera.lon) < HIDE_METERS
         // Both databases and the group may know the same device, so hide every record at that spot. A patrol that has
         // left takes only own reports with it, not a fixed camera that happens to stand there.
         loaded.filter { isHere(it) && (patrol == null || it.kind == CameraKind.REPORTED) }.forEach(db::hide)
         val now = System.currentTimeMillis()
-        if (patrols.cameras(now).any(::isHere)) {
+        if (patrols.cameras(now).any { !it.kind.isTraffic && isHere(it) }) {
             val gone = Patrol(camera.kind, camera.lat, camera.lon, now, gone = true)
             patrols.add(gone, now)
             group?.send(gone)
@@ -915,6 +935,9 @@ class WatchService : LifecycleService() {
             else -> null
         }
 
+        /** Reports trouble in traffic at the place of the car. */
+        fun trafficAction(kind: CameraKind): String = "traffic_${kind.name}"
+
         /** Saves only the last [minutes] instead of the whole buffer. */
         fun saveAction(minutes: Int): String = "$ACTION_SAVE_DASHCAM$minutes"
 
@@ -979,4 +1002,9 @@ fun CameraKind.label(): String = when (this) {
     CameraKind.ZONE -> tr("Měřený úsek", "Speed check zone")
     CameraKind.REPORTED -> tr("Nahlášený radar", "Reported camera")
     CameraKind.PATROL -> tr("Policejní hlídka", "Police patrol")
+    CameraKind.ACCIDENT -> tr("Nehoda", "Accident")
+    CameraKind.HAZARD -> tr("Překážka na silnici", "Hazard on the road")
+    CameraKind.JAM -> tr("Kolona", "Traffic jam")
+    CameraKind.WORKS -> tr("Práce na silnici", "Road works")
+    CameraKind.CLOSED -> tr("Uzavírka", "Road closed")
 }

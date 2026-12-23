@@ -10,37 +10,61 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** A patrol or a mobile radar that somebody of the group has just seen, or with [gone] the news that it left. */
-data class Patrol(val kind: CameraKind, val lat: Double, val lon: Double, val atMs: Long, val gone: Boolean = false) {
-    fun encode(): String = JSONObject().put("v", 1).put("kind", kind.name).put("lat", lat).put("lon", lon).put("gone", gone).toString()
+/**
+ * A patrol, a mobile radar or trouble in traffic that somebody of the group has just seen, or with [gone] the news that
+ * it is over. [travelDeg] is the direction the driver was going.
+ */
+data class Patrol(
+    val kind: CameraKind, val lat: Double, val lon: Double, val atMs: Long, val gone: Boolean = false, val travelDeg: Int? = null,
+) {
+    /** Versions up to 1.5 take every "kind" they do not know for a patrol, so traffic goes under a name they skip. */
+    fun encode(): String = JSONObject().put("v", 1).put(if (kind.isTraffic) TRAFFIC_KEY else "kind", kind.name)
+        .put("lat", lat).put("lon", lon).put("gone", gone).put("dir", travelDeg).toString()
 
-    /** Any direction is warned about, because nobody knows which one is measured. */
-    fun toCamera() = SpeedCamera(SOURCE_LIVE, "$lat,$lon", kind, lat, lon)
+    /**
+     * A patrol counts in any direction, because nobody knows which one it measures. An accident or a queue concerns only
+     * those who go the same way.
+     */
+    fun toCamera() = SpeedCamera(SOURCE_LIVE, if (kind.isTraffic) "$kind,$lat,$lon" else "$lat,$lon", kind, lat, lon, travelDeg = travelDeg.takeIf { kind.isTraffic })
+
+    /** How long after the last report it is still believed. */
+    val lifeMs: Long
+        get() = when (kind) {
+            CameraKind.JAM -> 30 * 60_000L
+            CameraKind.WORKS, CameraKind.CLOSED -> LONGEST_LIFE_MS
+            else -> PatrolBoard.LIFE_MS
+        }
 
     companion object {
         const val SOURCE_LIVE = "live"
+        const val LONGEST_LIFE_MS = 4 * 60 * 60_000L
+        private const val TRAFFIC_KEY = "traffic"
 
         /** Null for nonsense; [atMs] is the time of the server, which all phones share. */
         fun decode(text: String, atMs: Long): Patrol? = try {
             val json = JSONObject(text)
-            val kind = if (json.getString("kind") == CameraKind.REPORTED.name) CameraKind.REPORTED else CameraKind.PATROL
-            Patrol(kind, json.getDouble("lat"), json.getDouble("lon"), atMs, json.optBoolean("gone"))
-                .takeIf { it.lat in -90.0..90.0 && it.lon in -180.0..180.0 }
+            val kind = when {
+                json.has(TRAFFIC_KEY) -> CameraKind.TRAFFIC.find { it.name == json.getString(TRAFFIC_KEY) }
+                json.getString("kind") == CameraKind.REPORTED.name -> CameraKind.REPORTED
+                else -> CameraKind.PATROL
+            }
+            kind?.let { Patrol(it, json.getDouble("lat"), json.getDouble("lon"), atMs, json.optBoolean("gone"), if (json.has("dir")) json.getInt("dir").mod(360) else null) }
+                ?.takeIf { it.lat in -90.0..90.0 && it.lon in -180.0..180.0 }
         } catch (e: JSONException) {
             null
         }
     }
 }
 
-/** Live patrols, only in memory: they are over in an hour. */
+/** Live reports, only in memory: most are over in an hour. */
 class PatrolBoard {
     private val patrols = mutableListOf<Patrol>()
 
     /** Returns whether it is a patrol that was not known yet. */
     fun add(patrol: Patrol, nowMs: Long): Boolean {
         expire(nowMs)
-        if (nowMs - patrol.atMs > LIFE_MS) return false
-        val same = patrols.filter { distanceMeters(it.lat, it.lon, patrol.lat, patrol.lon) < SAME_PLACE_METERS }
+        if (nowMs - patrol.atMs > patrol.lifeMs) return false
+        val same = patrols.filter { it.isSameAs(patrol) }
         if (patrol.gone) {
             patrols.removeAll(same.filter { it.atMs <= patrol.atMs })
             return false
@@ -61,8 +85,14 @@ class PatrolBoard {
     }
 
     private fun expire(nowMs: Long) {
-        patrols.removeAll { nowMs - it.atMs > LIFE_MS }
+        patrols.removeAll { nowMs - it.atMs > it.lifeMs }
     }
+
+    /** A patrol may stand at an accident, and each has its own end. On a motorway the two directions are apart as well. */
+    private fun Patrol.isSameAs(other: Patrol) = distanceMeters(lat, lon, other.lat, other.lon) < SAME_PLACE_METERS &&
+        if (kind.isTraffic || other.kind.isTraffic) kind == other.kind && isSameWay(travelDeg, other.travelDeg) else true
+
+    private fun isSameWay(one: Int?, other: Int?) = one == null || other == null || angleBetween(one.toDouble(), other.toDouble()) < 90
 
     companion object {
         const val LIFE_MS = 60 * 60_000L

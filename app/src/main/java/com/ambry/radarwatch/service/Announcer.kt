@@ -36,7 +36,7 @@ class Announcer(
     private val handler = Handler(thread.looper)
 
     fun camera(kind: CameraKind, distanceMeters: Double, limitKph: Int?, speeding: Boolean) {
-        val prompts = mutableListOf(
+        val prompts = listOfNotNull(
             when (kind) {
                 CameraKind.SPOT, CameraKind.VARIABLE -> R.raw.v_radar
                 CameraKind.SIGNAL -> R.raw.v_signal
@@ -44,8 +44,10 @@ class Announcer(
                 CameraKind.ZONE -> R.raw.v_zone
                 CameraKind.REPORTED -> R.raw.v_reported
                 CameraKind.PATROL -> R.raw.v_patrol
+                // The melody says what it is, the voice only how far.
+                CameraKind.ACCIDENT, CameraKind.HAZARD, CameraKind.JAM, CameraKind.WORKS, CameraKind.CLOSED -> null
             },
-        )
+        ).toMutableList()
         LIMITS[limitKph]?.let { prompts += it }
         if (speeding) prompts += R.raw.v_slow_down
         val distance = DISTANCES.minBy { abs(it.first - distanceMeters) }.second
@@ -74,7 +76,7 @@ class Announcer(
         handler.post {
             val waited = SystemClock.elapsedRealtime() - asked
             if (waited > EXPIRED_MS) return@post
-            val spoken = if (distance == null || waited > STALE_MS) prompts else listOf(prompts.first(), distance) + prompts.drop(1)
+            val spoken = if (distance == null || waited > STALE_MS) prompts else prompts.take(1) + distance + prompts.drop(1)
             val bluetooth = playsOverBluetooth()
             // A car radio falls asleep in silence and swallows the beginning of whatever wakes it up.
             val leadIn = ByteArray(if (bluetooth && !audio.isMusicActive) SAMPLE_RATE * 2 * LEAD_IN_MS / 1_000 else 0)

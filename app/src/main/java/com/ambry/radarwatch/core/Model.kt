@@ -18,6 +18,15 @@ enum class CameraKind {
 
     /** Police seen by another driver just now; never stored. */
     PATROL,
+
+    /** What other drivers have just met on the road; never stored either. */
+    ACCIDENT, HAZARD, JAM, WORKS, CLOSED;
+
+    val isTraffic: Boolean get() = this in TRAFFIC
+
+    companion object {
+        val TRAFFIC = listOf(ACCIDENT, HAZARD, JAM, WORKS, CLOSED)
+    }
 }
 
 data class GeoPoint(val lat: Double, val lon: Double)

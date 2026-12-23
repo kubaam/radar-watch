@@ -290,7 +290,7 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
             if (display.towns) drawLabels(measurer, places, palette, ::place)
             if (display.rings) drawScale(measurer, car, metersAhead, pxPerMeter, palette)
             // Patrols and cameras ahead are drawn last so that they stay on top.
-            for (camera in cameras.filter { display.otherCameras || it.id in ahead || it.kind == CameraKind.PATROL }.sortedWith(compareBy({ it.kind == CameraKind.PATROL }, { it.id in ahead }, { it.limitKph != null }))) {
+            for (camera in cameras.filter { display.otherCameras || it.id in ahead || it.kind == CameraKind.PATROL || it.kind.isTraffic }.sortedWith(compareBy({ it.kind == CameraKind.PATROL || it.kind.isTraffic }, { it.id in ahead }, { it.limitKph != null }))) {
                 val at = place(camera.lat, camera.lon)
                 if (at.x in 0f..size.width && at.y in 0f..size.height) drawCamera(measurer, camera, at, camera.id in ahead, display.iconPercent / 100f)
             }
@@ -383,7 +383,8 @@ private fun DrawScope.drawCar(car: Offset) {
 
 private fun DrawScope.drawCamera(measurer: TextMeasurer, camera: SpeedCamera, at: Offset, ahead: Boolean, scale: Float) {
     // A patrol matters even beside the road, because it moves.
-    val radius = (if (ahead) 19.dp else if (camera.kind == CameraKind.PATROL) 15.dp else 11.dp).toPx() * scale
+    val live = camera.kind == CameraKind.PATROL || camera.kind.isTraffic
+    val radius = (if (ahead) 19.dp else if (live) 15.dp else 11.dp).toPx() * scale
     if (ahead) drawCircle((if (camera.kind == CameraKind.PATROL) SignBlue else SignRed).copy(alpha = 0.3f), radius * 1.7f, at)
     val limit = camera.limitKph
     if (ahead && limit != null) drawLimit(measurer, camera.kind, limit, at, radius) else drawKind(camera.kind, at, radius)

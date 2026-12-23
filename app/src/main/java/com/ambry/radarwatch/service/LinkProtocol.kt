@@ -75,6 +75,7 @@ private fun Options.encode() = JSONObject().apply {
     put("quiet", quietAtLimit)
     put("signals", warnSignals)
     put("zones", warnZones)
+    put("traffic", warnTraffic)
     put("group", group)
 }
 
@@ -140,6 +141,7 @@ fun decodeSnapshot(line: String): Snapshot {
             quietAtLimit = it.optBoolean("quiet", default.quietAtLimit),
             warnSignals = it.optBoolean("signals", default.warnSignals),
             warnZones = it.optBoolean("zones", default.warnZones),
+            warnTraffic = it.optBoolean("traffic", default.warnTraffic),
             group = it.optString("group", default.group),
         )
     }

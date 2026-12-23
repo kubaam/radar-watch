@@ -93,6 +93,8 @@ data class Options(
     val quietAtLimit: Boolean = false,
     val warnSignals: Boolean = true,
     val warnZones: Boolean = true,
+    /** Accidents, queues and other trouble reported by the group. */
+    val warnTraffic: Boolean = true,
     /** See [GroupCode]; empty without a group. */
     val group: String = "",
 ) {

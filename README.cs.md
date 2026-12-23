@@ -57,6 +57,8 @@ Chybí v databázi radar, který znáte? Doplňte ho do [OpenStreetMap](https://
 
 **Skupina řidičů.** V nastavení založte skupinu a pošlete kód ostatním. Kdo klepne na „Hlídka tady“, varuje za jízdy všechny ostatní: hlídka je na mapě a aplikace ji ohlásí i se vzdáleností, stejně jako radar. Po hodině zmizí, dřív ji zruší kdokoli tlačítkem „Není tu“. Zprávy předává veřejný server [ntfy.sh](https://ntfy.sh) bez účtu. Vidí IP adresu, čas a zašifrovaný text, ne polohu ani kód. Poloha odejde jen po klepnutí na „Hlídka tady“, „Radar tady“ nebo na „Není tu“ u hlídky. Kdo zná kód, čte i píše, posílejte ho proto jen lidem, kterým věříte.
 
+**Doprava ve skupině.** Tlačítko s výstražnou značkou nabídne nehodu, překážku, kolonu, práce a uzavírku. Varuje jen ty, kdo jedou stejným směrem. Kolona platí 30 minut, nehoda a překážka hodinu, práce a uzavírka 4 hodiny, nebo dokud někdo neklepne na „Není tu“. Všichni potřebují verzi 1.6.0, starší verze tyhle zprávy ignorují.
+
 **Z obrazovky navigace (jen verze full).** Waze ukazuje hlídky hlavně na obrazovce. Služba v Usnadnění přečte varování, vedle kterého je vzdálenost. Vidí jen vyjmenované navigace a nic neovládá. Navigace musí být vidět, stačí i rozdělená obrazovka. Android 13 a novější může zapnutí u aplikací mimo obchod odmítnout: v informacích o aplikaci pak v nabídce se třemi tečkami povolte omezená nastavení. S rootem se služba zapne sama.
 
 **Dva telefony.** Když Waze běží v hlavním telefonu, varování jde přes propojení do dash telefonu a ten ho ohlásí.
@@ -109,7 +111,7 @@ Aplikace ohlásí začátek a konec úseku, průměrnou rychlost nepočítá. Ú
 - Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
-- Každé varování má vlastní zvuk: radar pípne dvakrát, hlídka houká jako siréna, úsek stoupá, rychlá jízda pípá rychle a vysoko.
+- Každé varování má vlastní zvuk: radar pípne dvakrát, hlídka houká jako siréna, úsek stoupá, rychlá jízda pípá rychle a vysoko. Doprava má vlastní melodii a hlas k ní řekne jen vzdálenost.
 - Zvuk má tři režimy: hlas, jen pípání, ticho. Při hovoru jen pípá. Do autorádia přes Bluetooth pošle nejdřív půl sekundy ticha, aby nespolklo začátek. V tichu varuje obrazovka a oznámení. Hlasitost jde snížit.
 - Radar se známým limitem může mlčet, dokud limit dodržujete. Kamery na semaforech a měřené úseky jdou vypnout.
 - Když radar na místě není, klepněte na „Není tu“. Tlačítko se ukáže 300 m před ním a zůstane 20 sekund. Skrytá místa jde v nastavení vrátit.

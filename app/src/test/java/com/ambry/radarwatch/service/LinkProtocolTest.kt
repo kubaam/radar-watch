@@ -30,7 +30,7 @@ class LinkProtocolTest {
             Options(
                 watching = true, sound = SoundMode.BEEP, warnMeters = 700, speedingMargin = 10, screen = ScreenMode.DRIVE, radio = true, signs = true,
                 dashcam = true, dashcamMinutes = 5, dashcamAudio = true, root = true, monitor = true,
-                backgroundLocation = false, appReports = true, volume = 40, quietAtLimit = true, warnSignals = false, warnZones = false, group = "RW-abc",
+                backgroundLocation = false, appReports = true, volume = 40, quietAtLimit = true, warnSignals = false, warnZones = false, warnTraffic = false, group = "RW-abc",
             ),
             listOf(1_700_000_000_000 to "Řádek\n„s uvozovkami“"), "Zpráva", "1.3.0",
         )
