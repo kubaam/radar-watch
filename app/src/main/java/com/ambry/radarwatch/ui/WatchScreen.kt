@@ -2,6 +2,7 @@ package com.ambry.radarwatch.ui
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.camera.view.PreviewView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.Display
@@ -62,6 +66,7 @@ import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
+import com.ambry.radarwatch.service.DashcamPreview
 import com.ambry.radarwatch.service.Mode
 import com.ambry.radarwatch.service.UpdateState
 import com.ambry.radarwatch.service.WatchState
@@ -91,6 +96,7 @@ class Actions(
     val setDashcam: (Boolean) -> Unit,
     val setDashcamMinutes: (Int) -> Unit,
     val setDashcamAudio: (Boolean) -> Unit,
+    val setDashcamPreview: (Boolean) -> Unit,
     val saveDashcamClip: () -> Unit,
     val setRoot: (Boolean) -> Unit,
     val setMonitor: (Boolean) -> Unit,
@@ -170,6 +176,7 @@ private fun DriveScreen(
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SignBoard(state)
                     notes()
+                    DashcamWindow(state, options.dashcam && options.dashcamPreview && !link.controller)
                 }
                 Speed(state, openSettings)
                 DriveButtons(options, state, actions)
@@ -184,6 +191,7 @@ private fun DriveScreen(
             Column(safe.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SignBoard(state)
                 notes()
+                DashcamWindow(state, options.dashcam && options.dashcamPreview && !link.controller)
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { panel = it.height }
@@ -193,6 +201,44 @@ private fun DriveScreen(
             ) {
                 Speed(state, openSettings)
                 DriveButtons(options, state, actions)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashcamWindow(state: WatchState, show: Boolean) {
+    if (!show || !state.dashcamRecording) return
+    val context = LocalContext.current
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
+    Box(
+        Modifier.width(168.dp).height(94.dp).clip(RoundedCornerShape(14.dp))
+            .background(Verge).border(2.dp, SignWhite.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
+    ) {
+        if (state.dashcamPreviewUnsupported) {
+            Text(
+                "Živý obraz tento telefon neukáže, nahrává se dál",
+                Modifier.align(Alignment.Center).padding(8.dp), Muted, 12.sp, lineHeight = 15.sp,
+            )
+        } else {
+            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+            DisposableEffect(previewView) {
+                val provider = previewView.surfaceProvider
+                DashcamPreview.attach(provider)
+                onDispose { DashcamPreview.detach(provider) }
+            }
+            Row(
+                Modifier.align(Alignment.TopStart).padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(SignRed))
+                Text("REC ${state.dashcamBufferSeconds} s", color = SignWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

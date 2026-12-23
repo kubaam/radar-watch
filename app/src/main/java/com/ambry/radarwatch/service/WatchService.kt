@@ -217,6 +217,7 @@ class WatchService : LifecycleService() {
                         dashcamBufferSeconds = ds.bufferSeconds,
                         dashcamSavedCount = ds.savedCount,
                         dashcamSaving = ds.saving,
+                        dashcamPreviewUnsupported = ds.previewUnsupported,
                     )
                 }
             },

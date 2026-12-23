@@ -87,6 +87,7 @@ class Settings(context: Context) {
     var dashcam by flag(false)
     var dashcamAudio by flag(false)
     var dashcamMinutes by number(DashcamBufferPolicy.DEFAULT_BUFFER_MINUTES)
+    var dashcamPreview by flag(false)
 
     /** When GitHub last answered about the latest version of the app. */
     var updateCheckedAt: Long

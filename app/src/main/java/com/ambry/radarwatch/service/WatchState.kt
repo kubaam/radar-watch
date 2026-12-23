@@ -32,6 +32,8 @@ data class WatchState(
     val dashcamBufferSeconds: Int = 0,
     val dashcamSavedCount: Int = 0,
     val dashcamSaving: Boolean = false,
+    /** The phone cannot show the live preview together with recording. */
+    val dashcamPreviewUnsupported: Boolean = false,
 ) {
     companion object {
         /** Shared between the service and the UI, which live in the same process. */

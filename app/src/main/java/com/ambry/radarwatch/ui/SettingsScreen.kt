@@ -181,6 +181,7 @@ private fun DashcamCard(options: Options, state: WatchState, actions: Actions) =
             DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.map { it to "$it min" }, options.dashcamMinutes, actions.setDashcamMinutes,
         )
         Option("Nahrávat zvuk", "Mikrofon nahraje i hovor v autě", options.dashcamAudio, true, actions.setDashcamAudio)
+        Option("Malé okno s obrazem", "Za jízdy ukáže živý obraz kamery v rohu", options.dashcamPreview, true, actions.setDashcamPreview)
     }
     if (state.dashcamSavedCount > 0) {
         Text("Uložená videa od zapnutí: ${state.dashcamSavedCount} (Filmy/RadarWatch)", color = Muted, fontSize = 14.sp)

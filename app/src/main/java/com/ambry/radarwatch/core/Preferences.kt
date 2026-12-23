@@ -35,6 +35,8 @@ data class Options(
     val dashcam: Boolean = false,
     val dashcamMinutes: Int = DashcamBufferPolicy.DEFAULT_BUFFER_MINUTES,
     val dashcamAudio: Boolean = false,
+    /** Shows a small live picture of the rear camera in a corner while driving. */
+    val dashcamPreview: Boolean = false,
     val root: Boolean = false,
     val monitor: Boolean = false,
     val backgroundLocation: Boolean = true,

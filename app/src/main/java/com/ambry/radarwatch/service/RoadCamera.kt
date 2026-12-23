@@ -13,12 +13,14 @@ import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
+import androidx.camera.core.UseCase
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -40,6 +42,7 @@ data class DashcamState(
     val bufferSeconds: Int = 0,
     val savedCount: Int = 0,
     val saving: Boolean = false,
+    val previewUnsupported: Boolean = false,
 )
 
 data class CameraJobs(val signs: Boolean = false, val dashcam: Boolean = false, val audio: Boolean = false)
@@ -74,6 +77,7 @@ class RoadCamera(
     private var savedCount = 0
     private var released = false
     private var lastFrameMs = 0L
+    private var previewUnsupported = false
 
     /** How far the phone is turned clockwise from upright. A mount may hold it either way. */
     @Volatile private var turnedDegrees = 0
@@ -84,6 +88,10 @@ class RoadCamera(
             turnedDegrees = (degrees + 45) / 90 % 4 * 90
             analysis?.targetRotation = surfaceRotation()
         }
+    }
+
+    init {
+        DashcamPreview.onChanged { if (!released) rebind() }
     }
 
     fun configure(wanted: CameraJobs, minutes: Int) {
@@ -123,6 +131,7 @@ class RoadCamera(
 
     fun release() {
         released = true
+        DashcamPreview.onChanged(null)
         orientation.disable()
         mainHandler.removeCallbacksAndMessages(null)
         // Ends the encoder as well, through the result of its surface request.
@@ -161,10 +170,20 @@ class RoadCamera(
                     .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
             }
             .build().also { it.setSurfaceProvider(mainExecutor, ::startEncoder) }
-        try {
-            val camera = provider.bindToLifecycle(
-                owner, CameraSelector.DEFAULT_BACK_CAMERA, *listOfNotNull(reader, recorder).toTypedArray(),
-            )
+        // A second preview feeds the small live window in the app, when it is on screen.
+        val windowProvider = if (jobs.dashcam) DashcamPreview.provider else null
+        val window = if (windowProvider == null) null else Preview.Builder()
+            .setResolutionSelector(fullHd)
+            .build().also { it.setSurfaceProvider(windowProvider) }
+        previewUnsupported = false
+        var camera = tryBind(provider, listOfNotNull(reader, recorder, window))
+        if (camera == null && window != null) {
+            // This phone cannot run two previews at once, so drop the window and keep recording.
+            Log.w(TAG, "No live preview together with recording on this phone")
+            previewUnsupported = true
+            camera = tryBind(provider, listOfNotNull(reader, recorder))
+        }
+        if (camera != null) {
             sensorDegrees = camera.cameraInfo.sensorRotationDegrees
             // The dashcam needs the full view.
             if (!jobs.dashcam) {
@@ -173,12 +192,25 @@ class RoadCamera(
             }
             analysis = reader
             bound = true
-        } catch (e: IllegalArgumentException) {
-            Log.w(TAG, "The camera does not support $jobs", e)
-        } catch (e: IllegalStateException) {
-            Log.w(TAG, "The camera cannot be used now", e)
         }
         publish()
+    }
+
+    private fun tryBind(provider: ProcessCameraProvider, uses: List<UseCase>): Camera? = try {
+        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, *uses.toTypedArray())
+    } catch (e: IllegalArgumentException) {
+        Log.w(TAG, "The camera does not support $jobs", e)
+        null
+    } catch (e: IllegalStateException) {
+        Log.w(TAG, "The camera cannot be used now", e)
+        null
+    }
+
+    /** Rebinds so the live preview is added or removed as the window comes and goes. */
+    private fun rebind() {
+        if (released || !bound || !jobs.dashcam) return
+        val provider = ProcessCameraProvider.getInstance(context)
+        provider.addListener({ if (!released) bind(provider.get()) }, mainExecutor)
     }
 
     private fun startEncoder(request: SurfaceRequest) {
@@ -236,7 +268,7 @@ class RoadCamera(
 
     private fun publish() {
         if (released) return
-        val state = DashcamState(encoder != null, 0, savedCount, saving)
+        val state = DashcamState(encoder != null, 0, savedCount, saving, previewUnsupported)
         ioExecutor.execute { onDashcamState(state.copy(bufferSeconds = storage.bufferedSeconds())) }
     }
 

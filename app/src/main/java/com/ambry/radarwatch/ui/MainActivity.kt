@@ -61,6 +61,7 @@ fun readOptions(context: Context, settings: Settings) = Options(
     dashcam = settings.dashcam,
     dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(settings.dashcamMinutes),
     dashcamAudio = settings.dashcamAudio,
+    dashcamPreview = settings.dashcamPreview,
     root = settings.root,
     monitor = settings.monitor,
     backgroundLocation = Build.VERSION.SDK_INT < 29 ||
@@ -184,6 +185,7 @@ class MainActivity : ComponentActivity() {
         setDashcam = ::setDashcam,
         setDashcamAudio = ::setDashcamAudio,
         setDashcamMinutes = { change { dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(it) } },
+        setDashcamPreview = { change { dashcamPreview = it } },
         saveDashcamClip = { WatchService.start(this, WatchService.ACTION_SAVE_DASHCAM) },
         setRoot = ::setRoot,
         setMonitor = { change { monitor = it } },
@@ -217,6 +219,7 @@ class MainActivity : ComponentActivity() {
         setDashcam = { LinkService.send("dashcam", it) },
         setDashcamAudio = { LinkService.send("audio", it) },
         setDashcamMinutes = { LinkService.send("minutes", it) },
+        setDashcamPreview = {},
         saveDashcamClip = { LinkService.send("do", WatchService.ACTION_SAVE_DASHCAM) },
         setRoot = { onlyOnDash() },
         setMonitor = { LinkService.send("monitor", it) },
