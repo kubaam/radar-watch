@@ -33,7 +33,7 @@ for apk in "$full" "$standard"; do
     signer="$(wsl.exe -e bash -c '"$(ls ~/android-sdk/build-tools/*/apksigner | tail -1)" verify --print-certs "$0"' "$apk")"
     [[ "$signer" == *"$SIGNER"* ]] || { echo "The APK is signed with a different key"; exit 1; }
 done
-gh release create "v$version" "$full" "$standard" --draft --target "$(git rev-parse HEAD)" --title "Radar Watch $version" --notes "$notes"
+gh release create "v$version" "$full#FULL - rooted phones, also reads Waze ($version)" "$standard#STANDARD - ordinary phones, no root ($version)" --draft --target "$(git rev-parse HEAD)" --title "Radar Watch $version" --notes "$notes"
 # Versions up to 1.4.0 update to the first APK, and only the full one keeps everything they can do. GitHub sorts by name.
 first="$(gh api repos/kubaam/radar-watch/releases --jq ".[] | select(.tag_name == \"v$version\") | .assets[0].name")"
 [ "$first" = "$(basename "$full")" ] || { echo "The first APK is '$first', the release stays a draft"; exit 1; }
