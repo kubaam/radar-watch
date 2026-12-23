@@ -24,7 +24,7 @@ No account, no ads, no Google services. Camera warnings work offline.
 - **Live patrols for your group.** One tap warns everyone with the same code within seconds, end-to-end encrypted over [ntfy.sh](https://ntfy.sh).
 - **Dashcam.** Keeps the last minutes and saves them after an impact or hard braking.
 - **Private.** Cameras, limits and the map of Czechia are stored in the phone, nothing is fetched on the way unless you turn on the detailed background.
-- **Two phones.** An old phone in the car does the work, yours controls it over Bluetooth.
+- **Two phones.** An old phone in the car does the work, yours controls it over its hotspot.
 
 Texts and voice are in English or Czech, by the language of the phone or your choice. The road map and speed limits cover Czechia; camera data is downloaded for other countries as well.
 
@@ -73,8 +73,9 @@ The numbers cover only places **in the database**, and that is not complete: of 
 - **Battery:** GPS is off while parked, the phone waits for its motion sensor.
 - **Tunnels:** the position is estimated for up to 30 seconds without GPS.
 - **Root (Magisk)** is optional. It revives the app when Android kills it, scans Wi‑Fi more often and lets the dashcam start in the background.
-- **Two phones** are linked over encrypted Bluetooth. The one in the car warns and records, the other shows the map and controls it.
-- **Dashcam** records 1080p at 30 fps. Clips are saved to `Movies/RadarWatch`, since Android 11 with speed and position as subtitles.
+- **Two phones:** the one in the car warns and records, the other shows the map and controls it. They are linked by a code over the hotspot of the controlling phone, encrypted, so its Bluetooth stays free for the car radio. While driving, the dash phone sends a short Bluetooth LE signal; the other phone shows a notification and a Samsung routine can turn the hotspot on.
+- **Sounds:** every warning has its own. A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high.
+- **Dashcam** records 1080p at 30 fps and saves the last 1, 3 or 5 minutes on demand. Clips are saved to `Movies/RadarWatch`, since Android 11 with speed and position as subtitles.
 - **Updates** come from GitHub releases, are verified and installed only after parking.
 
 ## Data

@@ -44,11 +44,13 @@ import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.CameraAhead
 import com.ambry.radarwatch.core.CameraAlert
 import com.ambry.radarwatch.core.CameraKind
+import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.FixFilter
 import com.ambry.radarwatch.core.GroupCode
 import com.ambry.radarwatch.core.HidePrompt
 import com.ambry.radarwatch.core.IncidentDetector
+import com.ambry.radarwatch.core.LinkCode
 import com.ambry.radarwatch.core.Patrol
 import com.ambry.radarwatch.core.PatrolBoard
 import com.ambry.radarwatch.core.ReportFilter
@@ -58,9 +60,11 @@ import com.ambry.radarwatch.core.SectionEvent
 import com.ambry.radarwatch.core.SectionTracker
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.SpeedingAlarm
+import com.ambry.radarwatch.core.Tone
 import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.TripMeter
 import com.ambry.radarwatch.core.distanceMeters
+import com.ambry.radarwatch.core.isPolice
 import com.ambry.radarwatch.core.mayCaptureWifi
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.CameraDb
@@ -122,6 +126,7 @@ class WatchService : LifecycleService() {
     private var riding = false
     private var ridingSince = 0L
     private var capturing = false
+    private var wifiSeenAt = 0L
     private val appReports = ReportFilter()
     private var lastSignAt = -SIGN_COOLDOWN_MS
     private var shownStatus: Any = ""
@@ -237,7 +242,7 @@ class WatchService : LifecycleService() {
                 worker.post {
                     if (name != null) {
                         event(tr("Video uloženo: Filmy/RadarWatch/$name", "Video saved: Movies/RadarWatch/$name"))
-                        announcer.say(beeps = 2)
+                        announcer.say(Tone.SAVED)
                     } else {
                         event(tr("Video se neuložilo, buffer je prázdný nebo chybí místo", "Video not saved, the buffer is empty or storage is full"))
                     }
@@ -268,7 +273,7 @@ class WatchService : LifecycleService() {
         val (app, text) = report
         if (mode != Mode.DRIVING || !appReports.isNew(app, text, SystemClock.elapsedRealtime())) return
         event("$app: $text")
-        announcer.say(R.raw.v_reported, beeps = 1)
+        if (isPolice(text)) announcer.say(Tone.PATROL, R.raw.v_patrol) else announcer.say(Tone.CAMERA, R.raw.v_reported)
         notifyAlert("$app: $text", null)
     }
 
@@ -291,6 +296,9 @@ class WatchService : LifecycleService() {
     }
 
     private fun perform(action: String?) {
+        DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.find { saveAction(it) == action }?.let { minutes ->
+            ContextCompat.getMainExecutor(this).execute { roadCamera.saveClip(minutes) }
+        }
         when (action) {
             ACTION_REPORT -> worker.post(::report)
             ACTION_PATROL -> worker.post(::reportPatrol)
@@ -451,7 +459,7 @@ class WatchService : LifecycleService() {
         if (!gpsLostSaid && now - lastFixAt > GPS_LOST_MS) {
             gpsLostSaid = true
             event(tr("Ztracen signál GPS", "GPS signal lost"))
-            announcer.say(R.raw.v_gps_lost)
+            announcer.say(Tone.PROBLEM, R.raw.v_gps_lost)
         }
         applyDetectors()
     }
@@ -489,8 +497,11 @@ class WatchService : LifecycleService() {
         val network = getSystemService(ConnectivityManager::class.java).let { it.getNetworkCapabilities(it.activeNetwork) }
         val onWifi = network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         val hotspotNear = LinkState.flow.value.connected && network?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) != true
+        val now = SystemClock.elapsedRealtime()
+        // Counted from the last Wi-Fi: the hotspot may drop out for a moment in the middle of a ride.
+        if (onWifi || hotspotNear) wifiSeenAt = now
         val monitorOn = driving && riding && settings.radio && settings.root && settings.monitor &&
-            mayCaptureWifi(capturing, onWifi, SystemClock.elapsedRealtime() - ridingSince, hotspotNear)
+            mayCaptureWifi(capturing, onWifi, now - maxOf(ridingSince, wifiSeenAt), hotspotNear, linkedOverWifi = LinkCode.parse(settings.linkAddress) != null)
         capturing = monitorOn
         val rootEnabled = settings.root
         ContextCompat.getMainExecutor(this).execute {
@@ -575,16 +586,16 @@ class WatchService : LifecycleService() {
             null -> Unit
             SectionEvent.Started -> {
                 event(tr("Začátek úsekového měření", "Average-speed section starts"))
-                announcer.say(R.raw.v_section_start)
+                announcer.say(Tone.SECTION, R.raw.v_section_start)
             }
             is SectionEvent.Ended -> {
                 val limit = change.limitKph?.let { " (limit $it)" }.orEmpty()
                 event(tr("Konec úseku, průměr ${change.averageKph.roundToInt()} km/h$limit", "Section ends, average ${change.averageKph.roundToInt()} km/h$limit"))
-                announcer.say(R.raw.v_section_end)
+                announcer.say(Tone.SECTION_END, R.raw.v_section_end)
             }
-            SectionEvent.AverageTooHigh -> announcer.say(R.raw.v_average_high, beeps = 2)
+            SectionEvent.AverageTooHigh -> announcer.say(Tone.SPEEDING, R.raw.v_average_high)
         }
-        if (tooFast && !section.watchesLimit(roadLimit)) announcer.say(R.raw.v_slow_down, beeps = 3)
+        if (tooFast && !section.watchesLimit(roadLimit)) announcer.say(Tone.SPEEDING, R.raw.v_slow_down)
     }
 
     private fun watchCameras(fix: Fix) {
@@ -638,7 +649,7 @@ class WatchService : LifecycleService() {
         if (mode != Mode.DRIVING || now - (radioHits[mac] ?: -RADIO_COOLDOWN_MS) < RADIO_COOLDOWN_MS) return
         radioHits[mac] = now
         event(tr("Vysílač $maker v dosahu ($mac)", "$maker transmitter in range ($mac)"))
-        announcer.say(R.raw.v_radio, beeps = 1)
+        announcer.say(Tone.NOTICE, R.raw.v_radio)
         notifyAlert(tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range"), null)
     }
 
@@ -647,7 +658,7 @@ class WatchService : LifecycleService() {
         if (mode != Mode.DRIVING || now - lastSignAt < SIGN_COOLDOWN_MS) return
         lastSignAt = now
         event(tr("Kamera přečetla ceduli měření rychlosti", "The camera read a speed check sign"))
-        announcer.say(R.raw.v_sign, beeps = 1)
+        announcer.say(Tone.NOTICE, R.raw.v_sign)
         notifyAlert(tr("Cedule měření rychlosti", "Speed check sign"), null)
     }
 
@@ -664,7 +675,7 @@ class WatchService : LifecycleService() {
         patrols.add(patrol, patrol.atMs)
         group?.send(patrol)
         event(tr("Hlídka uložena na hodinu", "Patrol saved for an hour"))
-        announcer.say(beeps = 2)
+        announcer.say(Tone.SAVED)
     }
 
     private fun report() {
@@ -682,7 +693,7 @@ class WatchService : LifecycleService() {
             it.send(patrol)
         }
         event(tr("Radar uložen", "Camera saved"))
-        announcer.say(R.raw.v_saved)
+        announcer.say(Tone.SAVED, R.raw.v_saved)
     }
 
     private fun hide(id: String) {
@@ -856,6 +867,9 @@ class WatchService : LifecycleService() {
             "FR" -> tr("Ve Francii jsou upozornění na přesnou polohu radarů zakázaná.", "In France warnings about the exact position of speed cameras are banned.")
             else -> null
         }
+
+        /** Saves only the last [minutes] instead of the whole buffer. */
+        fun saveAction(minutes: Int): String = "$ACTION_SAVE_DASHCAM$minutes"
 
         fun intent(context: Context, action: String? = null): Intent =
             Intent(context, WatchService::class.java).setAction(action)

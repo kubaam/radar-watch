@@ -23,6 +23,9 @@ class LiveMapTest {
         assertTrue(mayCaptureWifi(running = false, onWifi = false, ridingMs = 60_000, hotspotNear = false))
         assertTrue(mayCaptureWifi(running = true, onWifi = false, ridingMs = 0, hotspotNear = false))
         assertFalse(mayCaptureWifi(running = true, onWifi = false, ridingMs = 600_000, hotspotNear = true))
+        // Linked over the hotspot: capturing would cut that link off, so it gets longer to appear.
+        assertFalse(mayCaptureWifi(running = false, onWifi = false, ridingMs = 299_000, hotspotNear = false, linkedOverWifi = true))
+        assertTrue(mayCaptureWifi(running = false, onWifi = false, ridingMs = 300_000, hotspotNear = false, linkedOverWifi = true))
     }
 
     @Test

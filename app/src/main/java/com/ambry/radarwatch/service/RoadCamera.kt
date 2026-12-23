@@ -73,7 +73,9 @@ class RoadCamera(
     private var encoder: DashcamEncoder? = null
     private var recovered = false
     private var saving = false
-    private var saveAgain = false
+
+    /** Minutes of a clip asked for while another one is being saved. */
+    private var saveAgain: Int? = null
     private var savedCount = 0
     private var released = false
     private var lastFrameMs = 0L
@@ -109,7 +111,7 @@ class RoadCamera(
             recovered = true
             ioExecutor.execute {
                 storage.deleteBrokenFiles()
-                if (storage.isPending()) export()
+                if (storage.isPending()) export(bufferMinutes)
             }
         }
         if (wanted == jobs && (bound || !(wanted.signs || wanted.dashcam))) return
@@ -122,19 +124,20 @@ class RoadCamera(
     /** Saves the buffer together with the next few seconds. */
     fun onIncident() {
         ioExecutor.execute(storage::markPending)
-        mainHandler.postDelayed(::saveClip, AFTER_INCIDENT_MS)
+        mainHandler.postDelayed({ saveClip() }, AFTER_INCIDENT_MS)
     }
 
-    fun saveClip() {
+    /** Saves the last [minutes], by default everything in the buffer. */
+    fun saveClip(minutes: Int = bufferMinutes) {
         if (released) return
         if (saving) {
-            saveAgain = true
+            saveAgain = maxOf(minutes, saveAgain ?: 0)
             return
         }
         saving = true
         ioExecutor.execute(storage::markPending)
         publish()
-        val finish = { ioExecutor.execute(::export) }
+        val finish = { ioExecutor.execute { export(minutes) } }
         encoder?.roll(finish) ?: finish()
     }
 
@@ -259,8 +262,8 @@ class RoadCamera(
     }
 
     /** Runs on [ioExecutor]. */
-    private fun export() {
-        val name = storage.exportClip(bufferMinutes)
+    private fun export(minutes: Int) {
+        val name = storage.exportClip(minutes)
         storage.clearPending()
         storage.prune(bufferMinutes)
         onClipSaved(name)
@@ -268,9 +271,9 @@ class RoadCamera(
             if (name != null) savedCount++
             saving = false
             publish()
-            if (saveAgain) {
-                saveAgain = false
-                saveClip()
+            saveAgain?.let {
+                saveAgain = null
+                saveClip(it)
             }
         }
     }

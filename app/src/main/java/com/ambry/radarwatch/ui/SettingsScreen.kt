@@ -20,9 +20,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -36,6 +41,7 @@ import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.GroupCode
 import com.ambry.radarwatch.core.Language
+import com.ambry.radarwatch.core.LinkCode
 import com.ambry.radarwatch.core.MapColors
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
@@ -103,7 +109,7 @@ private fun WarningCard(options: Options, actions: Actions) = Card(tr("Varován�
         tr("Zvuk", "Sound"),
         when (options.sound) {
             SoundMode.VOICE -> tr("Český hlas a pípnutí, funguje i bez internetu", "English voice and a beep, works without internet")
-            SoundMode.BEEP -> tr("Jedno pípnutí je varování, tři znamenají, že jedete moc rychle", "One beep is a warning, three mean that you drive too fast")
+            SoundMode.BEEP -> tr("Radar pípne dvakrát, hlídka houká jako siréna, úsek stoupá, moc rychlá jízda pípá rychle a vysoko", "A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high")
             SoundMode.SILENT -> tr("Varuje jen obrazovka a oznámení", "Only the screen and notifications warn")
         },
         listOf(SoundMode.VOICE to tr("Hlas", "Voice"), SoundMode.BEEP to tr("Jen pípání", "Beeps only"), SoundMode.SILENT to tr("Ticho", "Silent")),
@@ -291,14 +297,14 @@ private fun LinkCard(link: LinkView, actions: Actions) = Card(tr("Propojení tel
     val other = if (link.controller) tr("Dash telefon", "Dash phone") else tr("Ovládací telefon", "Controlling phone")
     Text(
         when {
-            !link.linked -> tr("Druhý telefon uvidí mapu a radary a může všechno ovládat. Telefony nejdřív spárujte přes Bluetooth, ostatní je neuvidí.", "The other phone sees the map and cameras and can control everything. Pair the phones over Bluetooth first, others will not see them.")
+            !link.linked -> tr("Druhý telefon uvidí mapu a radary a může všechno ovládat. Spojí se přes jeho hotspot, Bluetooth zůstane volné pro rádio v autě.", "The other phone sees the map and cameras and can control everything. They connect over its hotspot, Bluetooth stays free for the car radio.")
             link.connected -> tr("$other je připojený", "$other is connected")
             else -> tr("$other není v dosahu, připojí se sám", "$other is out of range, it will connect by itself")
         },
         Modifier.padding(top = 6.dp), Muted, 14.sp, lineHeight = 18.sp,
     )
     if (link.linked) {
-        if (link.controller) Text(
+        if (link.code != null) WifiLinkHelp(link) else if (link.controller) Text(
             tr(
                 "Automatický hotspot: Nastavení, Režimy a rutiny, nová rutina. Když: připojené zařízení Bluetooth, vyberte dash telefon. " +
                     "Pak: Mobilní hotspot zapnout. Po skončení rutiny ho vraťte na vypnuto. Když rutina na Bluetooth nereaguje, " +
@@ -316,6 +322,47 @@ private fun LinkCard(link: LinkView, actions: Actions) = Card(tr("Propojení tel
             TextButton({ actions.link(true) }) { Text(tr("Tímhle budu ovládat", "This one controls"), color = SignWhite) }
         }
     }
+}
+
+@Composable
+private fun WifiLinkHelp(link: LinkView) {
+    val text = if (link.controller) tr(
+        "Hotspot zapne telefon sám, když se dash telefon rozjede poblíž. Nastavte jednou: Nastavení, Režimy a rutiny, nová rutina. " +
+            "Když: přijaté oznámení, aplikace Radar Watch, text „Dash telefon je v dosahu“. Pak: Mobilní hotspot zapnout. " +
+            "Místo oznámení jde zvolit i připojení k rádiu v autě přes Bluetooth. Vypínání nastavíte přímo u hotspotu: vypnout, když není nic připojené.",
+        "The phone turns the hotspot on by itself when the dash phone drives off nearby. Set it up once: Settings, Modes and Routines, new routine. " +
+            "If: notification received, app Radar Watch, text “Dash phone is in range”. Then: Mobile hotspot on. " +
+            "Connecting to the car radio over Bluetooth works as the condition too. Turning off is set in the hotspot itself: turn off when no device is connected.",
+    ) else tr(
+        "Připojte tento telefon jednou k hotspotu ovládacího telefonu (Data a internet, Připojit hotspot). Potom se připojuje sám a používá ho i pro aktualizace a hlídky.",
+        "Connect this phone once to the hotspot of the controlling phone (Data and internet, Connect hotspot). Then it connects by itself and uses it for updates and patrols too.",
+    )
+    Text(text, Modifier.padding(top = 6.dp), Muted, 14.sp, lineHeight = 18.sp)
+    if (!link.connected) Text(tr("Kód: ${link.code}", "Code: ${link.code}"), Modifier.padding(top = 8.dp), SignWhite, 17.sp, fontWeight = FontWeight.Medium)
+}
+
+/** The controlling phone shows a new code, the dash phone asks for it. */
+@Composable
+fun LinkDialog(asController: Boolean, onCode: (String) -> Unit, useBluetooth: () -> Unit, onDismiss: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf(if (asController) LinkCode.create().text else "") }
+    val code = LinkCode.parse(text)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (asController) tr("Kód pro dash telefon", "Code for the dash phone") else tr("Kód z ovládacího telefonu", "Code from the controlling phone")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (asController) {
+                    Text(text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text(tr("Opište ho v dash telefonu: Nastavení, Propojení telefonů, Tohle je dash telefon.", "Type it into the dash phone: Settings, Linked phones, This is the dash phone."))
+                } else {
+                    OutlinedTextField(text, { text = it.take(20) }, singleLine = true, label = { Text("ABCDE-FGHJK") })
+                }
+                TextButton(useBluetooth) { Text(tr("Raději přes Bluetooth", "Use Bluetooth instead")) }
+            }
+        },
+        confirmButton = { TextButton({ code?.let { onCode(it.text) } }, enabled = code != null) { Text(tr("Propojit", "Link")) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Zrušit", "Cancel")) } },
+    )
 }
 
 @Composable

@@ -81,6 +81,8 @@ object RootOps {
 
     fun switchWifiOn(): Boolean = run("cmd wifi set-wifi-enabled enabled")
 
+    fun switchBluetoothOn(): Boolean = run("svc bluetooth enable")
+
     /** Unlike a start from our own background process, this one lets the service use the camera. */
     fun startWatching(context: Context, action: String?): Boolean = run(
         "am start-foreground-service -n " + ComponentName(context, WatchService::class.java).flattenToString() +
@@ -145,6 +147,6 @@ object RootOps {
 
     private val PERMISSIONS = listOf(
         "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION",
-        "POST_NOTIFICATIONS", "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT",
+        "POST_NOTIFICATIONS", "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT", "BLUETOOTH_ADVERTISE",
     )
 }

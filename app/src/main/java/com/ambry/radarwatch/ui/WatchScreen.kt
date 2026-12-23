@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,16 +64,19 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.Display
+import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
+import com.ambry.radarwatch.core.isNewer
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.DashcamPreview
 import com.ambry.radarwatch.service.Mode
 import com.ambry.radarwatch.service.UpdateState
 import com.ambry.radarwatch.service.WatchState
 import com.ambry.radarwatch.service.label
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** Where this phone reads reports from other drivers; null in the standard APK, which cannot. */
@@ -82,7 +86,14 @@ data class LiveSources(val notifications: Boolean = false, val screen: Boolean =
 private val SIGN_HEIGHT = 190.dp
 
 /** [version] is the one in the other phone, when it says so. */
-data class LinkView(val linked: Boolean, val controller: Boolean, val connected: Boolean, val version: String? = null)
+data class LinkView(
+    val linked: Boolean, val controller: Boolean, val connected: Boolean, val version: String? = null,
+    /** Set when the phones are linked over Wi-Fi. */
+    val code: String? = null,
+) {
+    /** Up to 1.4.1 the dash phone could save only the whole buffer. */
+    val savesMinutes: Boolean get() = !controller || isNewer(version ?: "0", "1.4.1")
+}
 
 class Actions(
     val toggleWatching: () -> Unit,
@@ -108,7 +119,8 @@ class Actions(
     val setDashcamMinutes: (Int) -> Unit,
     val setDashcamAudio: (Boolean) -> Unit,
     val setDashcamPreview: (Boolean) -> Unit,
-    val saveDashcamClip: () -> Unit,
+    /** Null saves the whole buffer. */
+    val saveDashcamClip: (Int?) -> Unit,
     val setRoot: (Boolean) -> Unit,
     val setMonitor: (Boolean) -> Unit,
     val openAppSettings: () -> Unit,
@@ -200,7 +212,7 @@ private fun DriveScreen(
                     notes()
                 }
                 Speed(state, openSettings)
-                DriveButtons(options, state, actions, Modifier.height(48.dp))
+                DriveButtons(options, state, link, actions, Modifier.height(48.dp))
             }
             Box(Modifier.weight(0.58f).fillMaxHeight()) {
                 MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = 24.dp, below = 0.dp)
@@ -228,7 +240,7 @@ private fun DriveScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Speed(state, openSettings)
-                DriveButtons(options, state, actions, Modifier)
+                DriveButtons(options, state, link, actions, Modifier)
             }
         }
     }
@@ -252,7 +264,7 @@ private fun DashcamWindow(state: WatchState, show: Boolean) {
         }
     }
     Box(
-        Modifier.width(168.dp).height(94.dp).clip(RoundedCornerShape(14.dp))
+        Modifier.width(232.dp).height(130.dp).clip(RoundedCornerShape(14.dp))
             .background(Verge).border(2.dp, SignWhite.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
     ) {
         if (state.dashcamPreviewUnsupported) {
@@ -360,7 +372,12 @@ private fun Speed(state: WatchState, openSettings: () -> Unit) {
 }
 
 @Composable
-private fun DriveButtons(options: Options, state: WatchState, actions: Actions, size: Modifier) {
+private fun DriveButtons(options: Options, state: WatchState, link: LinkView, actions: Actions, size: Modifier) {
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) LaunchedEffect(Unit) {
+        delay(8_000)
+        choosing = false
+    }
     if (!options.watching) {
         BigButton(tr("Zapnout hlídání", "Start watching"), SignBlue, size.fillMaxWidth(), true, actions.toggleWatching)
         return
@@ -374,7 +391,14 @@ private fun DriveButtons(options: Options, state: WatchState, actions: Actions, 
         if (state.hiddenCount == null) BigButton(tr("Radar tady", "Camera here"), SignRed, size.weight(1f), state.fix != null, actions.report)
         if (options.dashcam) {
             val canSave = (state.dashcamRecording || state.dashcamBufferSeconds > 0) && !state.dashcamSaving
-            BigButton(if (state.dashcamSaving) tr("Ukládám…", "Saving…") else tr("Uložit video", "Save video"), SignBlue, size.weight(1f), canSave, actions.saveDashcamClip)
+            // Longer choices than what the buffer holds would only promise something that is not there.
+            val minutes = DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.filter { it <= options.dashcamMinutes }
+            if (choosing && canSave) for (choice in minutes) BigButton("$choice min", SignBlue, size.weight(1f)) {
+                choosing = false
+                actions.saveDashcamClip(choice)
+            } else BigButton(if (state.dashcamSaving) tr("Ukládám…", "Saving…") else tr("Uložit video", "Save video"), SignBlue, size.weight(1f), canSave) {
+                if (minutes.size > 1 && link.savesMinutes) choosing = true else actions.saveDashcamClip(null)
+            }
         } else {
             BigButton(tr("Vypnout", "Turn off"), Verge, size.weight(1f), true, actions.toggleWatching)
         }

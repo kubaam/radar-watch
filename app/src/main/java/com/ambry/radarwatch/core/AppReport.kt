@@ -20,6 +20,9 @@ private val DISTANCE = Regex("""\b(\d+(?:[.,]\d+)?)\s?(m|km|metrů)\b(?!\s?/)"""
 /** Whether a notification of a navigation app warns about a patrol or a speed check. */
 fun isEnforcementReport(text: String): Boolean = ENFORCEMENT.containsMatchIn(text)
 
+/** Navigation apps report cameras as well as patrols, and the two sound different. */
+fun isPolice(text: String): Boolean = Regex("polic|hlídk", RegexOption.IGNORE_CASE).containsMatchIn(text)
+
 private fun reportMeters(text: String): Double? = DISTANCE.find(text)?.let { match ->
     match.groupValues[1].replace(',', '.').toDouble() * if (match.groupValues[2].equals("km", ignoreCase = true)) 1_000 else 1
 }

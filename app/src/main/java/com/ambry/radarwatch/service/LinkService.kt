@@ -9,15 +9,19 @@ import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothServerSocket
-import android.bluetooth.BluetoothSocket
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -27,6 +31,7 @@ import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.GroupCode
+import com.ambry.radarwatch.core.LinkCode
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.REPORTING_APPS
 import com.ambry.radarwatch.core.ScreenMode
@@ -37,9 +42,13 @@ import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.ui.MainActivity
 import com.ambry.radarwatch.ui.readOptions
+import java.io.Closeable
 import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,8 +75,8 @@ data class LinkState(
 }
 
 /**
- * Keeps an encrypted Bluetooth connection to the one paired phone chosen by the user. Neither phone
- * advertises itself: a paired phone can be called by its address without being visible to others.
+ * Keeps an encrypted connection to the one phone chosen by the user: over the hotspot of the controlling phone, which
+ * leaves its Bluetooth to the car radio, or over Bluetooth between paired phones.
  * The dash phone calls, the controlling phone only waits, which costs it next to no battery.
  */
 class LinkService : Service() {
@@ -76,7 +85,37 @@ class LinkService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var link: Link? = null
     private var announcedNear: Boolean? = null
-    private val announceGone = Runnable { announceNear(false) }
+
+    /** With a beacon only what the beacon announced can be called off; at home the phones just share a Wi-Fi. */
+    private val announceGone = Runnable { if (watcher == null || announcedNear == true) announceNear(false) }
+
+    /** The controlling phone lies in a pocket, but the dash phone hangs up when it hears nothing for a while. */
+    private val wakeLock by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RadarWatch:link").apply { setReferenceCounted(false) }
+    }
+    private val bluetoothSwitched = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            beacon?.forget()
+            watcher?.forget()
+        }
+    }
+    private var announcedMs = 0L
+    private var announcements = 0
+
+    /** Only for a link over Wi-Fi: how the phones find out about each other before there is any network. */
+    private var beacon: DashBeacon? = null
+    private var watcher: BeaconWatcher? = null
+    private val keepBeacon = object : Runnable {
+        override fun run() {
+            val driving = WatchState.flow.value.mode == Mode.DRIVING
+            if (driving) beacon?.keepOn() else beacon?.off()
+            if (driving && beacon != null && settings.root && getSystemService(BluetoothManager::class.java).adapter?.isEnabled == false) {
+                thread { RootOps.switchBluetoothOn() }
+            }
+            if (LinkState.flow.value.connected) watcher?.off() else watcher?.keepOn()
+            mainHandler.postDelayed(this, BEACON_CHECK_MS)
+        }
+    }
 
     /** The dash phone checks for updates in its watching service, which does not run here. */
     private val checkUpdate = object : Runnable {
@@ -97,6 +136,7 @@ class LinkService : Service() {
             NotificationChannel(CHANNEL_NEAR, tr("Dash telefon v dosahu", "Dash phone in range"), NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) },
         )
         mainHandler.postDelayed(checkUpdate, 60_000L)
+        ContextCompat.registerReceiver(this, bluetoothSwitched, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
         // The navigation usually runs in the phone in the hand, but the dash phone is the one that warns.
         scope.launch {
             var sentMs = 0L
@@ -122,6 +162,11 @@ class LinkService : Service() {
         if (link?.address != address || link?.controller != controller) {
             link?.close()
             link = Link(address, controller)
+            stopBeacon()
+            LinkCode.parse(address)?.let { code ->
+                if (controller) watcher = BeaconWatcher(this, code) { mainHandler.post(::onBeacon) } else beacon = DashBeacon(this, code)
+                mainHandler.post(keepBeacon)
+            }
         }
         return START_STICKY
     }
@@ -129,10 +174,33 @@ class LinkService : Service() {
     override fun onDestroy() {
         link?.close()
         link = null
+        stopBeacon()
+        unregisterReceiver(bluetoothSwitched)
+        wakeLock.release()
         scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         LinkState.flow.value = LinkState()
         super.onDestroy()
+    }
+
+    private fun stopBeacon() {
+        mainHandler.removeCallbacks(keepBeacon)
+        beacon?.off()
+        watcher?.off()
+        beacon = null
+        watcher = null
+    }
+
+    /** The dash phone is near but has no network yet: the notification makes a routine of the phone turn the hotspot on. */
+    private fun onBeacon() {
+        if (watcher == null || LinkState.flow.value.connected) return
+        wakeLock.acquire(AWAKE_MS)
+        mainHandler.removeCallbacks(announceGone)
+        mainHandler.postDelayed(announceGone, GONE_AFTER_BEACON_MS)
+        // The routine may have missed it, but whoever turned the hotspot off on purpose must be left in peace.
+        if (announcedNear == true && (announcements >= MAX_ANNOUNCEMENTS || SystemClock.elapsedRealtime() - announcedMs < ANNOUNCE_AGAIN_MS)) return
+        if (announcedNear == true) announcedNear = null else announcements = 0
+        announceNear(true)
     }
 
     private fun goForeground(): Boolean {
@@ -169,7 +237,13 @@ class LinkService : Service() {
             mainHandler.removeCallbacks(announceGone)
             if (!controller) return@post
             // A short dropout must not switch the hotspot off.
-            if (connected) announceNear(true) else mainHandler.postDelayed(announceGone, GONE_AFTER_MS)
+            if (connected) {
+                announcements = 0
+                if (watcher == null) announceNear(true)
+            } else {
+                if (watcher != null) wakeLock.acquire(GONE_AFTER_BEACON_MS + AWAKE_MS)
+                mainHandler.postDelayed(announceGone, if (watcher != null) GONE_AFTER_BEACON_MS else GONE_AFTER_MS)
+            }
         }
         if (!connected && controller) WatchState.flow.value = WatchState()
         // While capturing, the monitor script owns the Wi-Fi switch and turns it back on itself.
@@ -180,6 +254,8 @@ class LinkService : Service() {
     private fun announceNear(near: Boolean) {
         if (announcedNear == near) return
         announcedNear = near
+        announcedMs = SystemClock.elapsedRealtime()
+        announcements++
         val notification = NotificationCompat.Builder(this, CHANNEL_NEAR)
             .setSmallIcon(R.drawable.ic_radar)
             .setContentTitle(if (near) tr("Dash telefon je v dosahu", "Dash phone is in range") else tr("Dash telefon je pryč", "Dash phone is gone"))
@@ -193,10 +269,10 @@ class LinkService : Service() {
     /** One configured link with its thread; reconnects until closed. */
     @SuppressLint("MissingPermission") // A missing permission ends in SecurityException, which is handled.
     private inner class Link(val address: String, val controller: Boolean) {
-        @Volatile private var closed = false
-        @Volatile private var socket: BluetoothSocket? = null
-        @Volatile private var server: BluetoothServerSocket? = null
+        private val code = LinkCode.parse(address)
         private val adapter: BluetoothAdapter? = getSystemService(BluetoothManager::class.java).adapter
+        @Volatile private var closed = false
+        @Volatile private var open: Closeable? = null
         private val installedVersion = AppUpdater.installedVersion(this@LinkService)
         private var lastSent = ""
         private var events = emptyList<Pair<Long, String>>()
@@ -210,69 +286,93 @@ class LinkService : Service() {
         }
 
         private fun closeQuietly() {
-            for (open in listOf(socket, server)) try {
+            try {
                 open?.close()
             } catch (e: IOException) {
                 Log.i(TAG, "Closing the link: ${e.message}")
             }
         }
 
+        /** Remembers what to close when the link ends meanwhile. */
+        private fun <T : Closeable> T.kept(): T {
+            open = this
+            if (closed) closeQuietly()
+            return this
+        }
+
         private fun run() {
             try {
                 while (!closed) {
                     try {
-                        val opened = if (controller) waitForCall() else call()
-                        if (opened != null) talk(opened)
-                    } catch (e: IOException) { // Out of range or Bluetooth is off.
+                        val opened = when {
+                            code != null -> if (controller) WifiServer(code).kept().use { it.accept() } else callOverWifi(code)
+                            controller -> waitForCall()
+                            else -> call()
+                        }
+                        if (opened != null) talk(opened.kept())
+                    } catch (e: IOException) { // Out of range or the radio is off.
                         Log.d(TAG, "Link: ${e.message}")
                     } catch (e: SecurityException) {
                         Log.w(TAG, "The link needs the Bluetooth permission", e)
                     } finally {
                         closeQuietly()
                     }
-                    if (!closed) Thread.sleep(if (controller) 3_000 else if (WatchState.flow.value.mode == Mode.DRIVING) 15_000 else 60_000)
+                    if (!closed) Thread.sleep(if (controller) 3_000 else if (WatchState.flow.value.mode != Mode.DRIVING) 60_000 else if (code != null) 5_000 else 15_000)
                 }
             } catch (e: InterruptedException) {
                 Log.d(TAG, "Link closed")
             }
         }
 
-        private fun call(): BluetoothSocket? {
-            val bluetooth = adapter?.takeIf { it.isEnabled } ?: return null
-            // The secure variant demands the encryption key from pairing.
-            val opened = bluetooth.getRemoteDevice(address).createRfcommSocketToServiceRecord(SERVICE)
-            socket = opened
-            opened.connect()
-            return opened
+        /** The hotspot of the other phone, or any Wi-Fi that both phones are on. Works also when it has no internet. */
+        private fun callOverWifi(code: LinkCode): Wire {
+            val connectivity = getSystemService(ConnectivityManager::class.java)
+            @Suppress("DEPRECATION") // The replacement reports changes, while the question here is what there is now.
+            val networks = connectivity.allNetworks.filter {
+                connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            if (networks.isEmpty()) {
+                // While capturing, the monitor script owns the Wi-Fi switch.
+                val wifi = applicationContext.getSystemService(WifiManager::class.java)
+                if (settings.root && !settings.monitor && !wifi.isWifiEnabled) RootOps.switchWifiOn()
+                throw IOException("No Wi-Fi")
+            }
+            var failure = IOException("No Wi-Fi")
+            for (network in networks) try {
+                val gateway = connectivity.getLinkProperties(network)?.routes.orEmpty()
+                    .firstNotNullOfOrNull { route -> route.gateway?.takeIf { route.isDefaultRoute && it is Inet4Address } }
+                return callOverWifi(code, gateway, EVERYBODY, prepare = network::bindSocket, connect = network.socketFactory::createSocket)
+            } catch (e: IOException) {
+                failure = e
+            }
+            throw failure
         }
 
-        private fun waitForCall(): BluetoothSocket? {
+        private fun call(): Wire? {
             val bluetooth = adapter?.takeIf { it.isEnabled } ?: return null
-            val listening = bluetooth.listenUsingRfcommWithServiceRecord("Radar Watch", SERVICE)
-            server = listening
-            val opened = listening.accept()
-            socket = opened
-            listening.close()
+            // The secure variant demands the encryption key from pairing.
+            val opened = bluetooth.getRemoteDevice(address).createRfcommSocketToServiceRecord(SERVICE).kept()
+            opened.connect()
+            return BluetoothWire(opened)
+        }
+
+        private fun waitForCall(): Wire? {
+            val bluetooth = adapter?.takeIf { it.isEnabled } ?: return null
+            val opened = bluetooth.listenUsingRfcommWithServiceRecord("Radar Watch", SERVICE).kept().use { it.accept() }.kept()
             if (opened.remoteDevice.address != address) {
                 Log.w(TAG, "Refused a link from another phone")
                 return null
             }
-            return opened
+            return BluetoothWire(opened)
         }
 
-        private fun talk(opened: BluetoothSocket) {
+        private fun talk(wire: Wire) {
             outbox.clear()
             lastSent = ""
             onConnection(true, controller)
             val writer = thread(name = "link-writer") {
                 try {
-                    val out = opened.outputStream.bufferedWriter()
-                    while (true) {
-                        val line = if (controller) outbox.take() else nextSnapshot()
-                        out.write(line)
-                        out.newLine()
-                        out.flush()
-                    }
+                    while (true) wire.send(if (controller) outbox.poll(HEARTBEAT_MS, TimeUnit.MILLISECONDS).orEmpty() else nextSnapshot())
                 } catch (e: IOException) {
                     Log.d(TAG, "Link: ${e.message}")
                 } catch (e: InterruptedException) {
@@ -280,7 +380,10 @@ class LinkService : Service() {
                 }
             }
             try {
-                opened.inputStream.bufferedReader().forEachLine { line ->
+                while (true) {
+                    val line = wire.receive() ?: break
+                    if (controller && code != null) wakeLock.acquire(AWAKE_MS)
+                    if (line.isEmpty()) continue
                     try {
                         if (controller) show(decodeSnapshot(line)) else obey(JSONObject(line))
                     } catch (e: JSONException) {
@@ -296,9 +399,9 @@ class LinkService : Service() {
             }
         }
 
-        /** Waits until something on the screen changes, at most once a second. */
+        /** Waits until something on the screen changes, at most once a second. Empty when nothing did for a while. */
         private fun nextSnapshot(): String {
-            while (true) {
+            repeat((HEARTBEAT_MS / 1_000).toInt()) {
                 val state = WatchState.flow.value
                 if (state.eventVersion != eventsOf) {
                     events = CameraDb.get(this@LinkService).recentEvents(EVENTS)
@@ -311,6 +414,7 @@ class LinkService : Service() {
                 }
                 Thread.sleep(1_000)
             }
+            return ""
         }
     }
 
@@ -380,6 +484,13 @@ class LinkService : Service() {
         private const val ID_NEAR = 4
         private const val EVENTS = 15
         private const val UPDATE_CHECK_MS = 30 * 60_000L
+        const val HEARTBEAT_MS = 5_000L
+        private const val AWAKE_MS = 30_000L
+        private const val BEACON_CHECK_MS = 5_000L
+        private const val GONE_AFTER_BEACON_MS = 3 * 60_000L
+        private const val ANNOUNCE_AGAIN_MS = 2 * 60_000L
+        private const val MAX_ANNOUNCEMENTS = 3
+        private val EVERYBODY = InetAddress.getByAddress(ByteArray(4) { -1 })
         private const val FORWARD_MS = 2_000L
         private const val GONE_AFTER_MS = 45_000L
         private const val NAME = "name"
@@ -388,7 +499,7 @@ class LinkService : Service() {
         private val ACTIONS = setOf(
             WatchService.ACTION_REPORT, WatchService.ACTION_PATROL, WatchService.ACTION_RESTORE, WatchService.ACTION_UPDATE,
             WatchService.ACTION_SAVE_DASHCAM,
-        )
+        ) + DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.map(WatchService::saveAction)
         private val outbox = LinkedBlockingQueue<String>()
 
         /** Sends a command to the dash phone. */
@@ -399,6 +510,12 @@ class LinkService : Service() {
         /** Also picks up a changed choice of the other phone. */
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, LinkService::class.java))
+        }
+
+        /** After a new permission, which the running service would not notice. */
+        fun restart(context: Context) {
+            stop(context)
+            start(context)
         }
 
         fun stop(context: Context) {

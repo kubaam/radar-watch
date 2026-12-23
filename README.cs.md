@@ -101,6 +101,7 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 - Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
+- Každé varování má vlastní zvuk: radar pípne dvakrát, hlídka houká jako siréna, úsek stoupá, rychlá jízda pípá rychle a vysoko.
 - Zvuk má tři režimy: hlas, jen pípání, ticho. Při hovoru jen pípá. Do autorádia přes Bluetooth pošle nejdřív půl sekundy ticha, aby nespolklo začátek. V tichu varuje obrazovka a oznámení. Hlasitost jde snížit.
 - Radar se známým limitem může mlčet, dokud limit dodržujete. Kamery na semaforech a měřené úseky jdou vypnout.
 - Když radar na místě není, klepněte na „Není tu“. Tlačítko se ukáže 300 m před ním a zůstane 20 sekund. Skrytá místa jde v nastavení vrátit.
@@ -118,7 +119,7 @@ V nastavení jde zvolit zobrazení na výšku nebo na šířku, světlá mapa ne
 
 Radary z databáze, dashcam i čtení cedulí fungují bez internetu. Pro podklad mapy a aktualizace stačí hotspot z jiného telefonu: připojte ho jednou, potom se telefon připojuje sám.
 
-Monitor mód zabere celý Wi‑Fi čip, takže s Wi‑Fi hotspotem současně běžet nemůže. Hotspot má přednost: monitor mód se spustí, až když je telefon minutu za jízdy bez Wi‑Fi, a běží do zaparkování. Kdo chce obojí naráz, sdílí internet z hlavního telefonu přes Bluetooth.
+Monitor mód zabere celý Wi‑Fi čip, takže s Wi‑Fi hotspotem současně běžet nemůže. Hotspot má přednost: monitor mód se spustí, až když je telefon za jízdy minutu bez Wi‑Fi (s telefonem propojeným přes hotspot 5 minut), a běží do zaparkování. Kdo chce obojí naráz, sdílí internet z hlavního telefonu přes Bluetooth.
 
 ### S rootem (Magisk)
 
@@ -137,13 +138,16 @@ Pokud se Magisk nezeptá, povolte aplikaci ručně v záložce Superuser. Vypnut
 
 Stejnou aplikaci nainstalujte i do hlavního telefonu. Ten pak ukazuje mapu a radary z dash telefonu a může ho celý ovládat.
 
-1. Spárujte telefony v nastavení Bluetooth.
-2. V dash telefonu zvolte „Tohle je dash telefon“ a vyberte hlavní telefon.
-3. V hlavním telefonu zvolte „Tímhle budu ovládat“ a vyberte dash telefon.
+Telefony se spojí přes hotspot ovládacího telefonu, takže jeho Bluetooth zůstane volné pro rádio v autě:
 
-Spojení je šifrované a funguje jen mezi těmito dvěma telefony. Aplikace nic nevysílá do okolí a telefony kvůli ní nejsou viditelné. Za jízdy se dash telefon ozve do půl minuty. Když stojí a spí, může to trvat déle.
+1. V ovládacím telefonu zvolte Nastavení, Propojení telefonů, „Tímhle budu ovládat“. Ukáže se kód.
+2. V dash telefonu zvolte „Tohle je dash telefon“ a kód opište.
+3. Dash telefon jednou připojte k hotspotu ovládacího telefonu. Pak se připojuje sám a bere si z něj internet pro aktualizace i hlídky.
+4. Ať se hotspot zapíná sám (Samsung): Režimy a rutiny, nová rutina. Když: přijaté oznámení z Radar Watch s textem „Dash telefon je v dosahu“. Pak: zapnout Mobilní hotspot. Jako podmínku jde použít i připojení k rádiu přes Bluetooth. Vypínání nastavíte u hotspotu volbou, že se má vypnout, když není nic připojené.
 
-Hotspot aplikace sama zapnout nesmí, Android to dovoluje jen systému. Na telefonech Samsung to udělají Režimy a rutiny: podmínka „připojené zařízení Bluetooth“, akce „Mobilní hotspot“. Po odpojení se hotspot zase vypne. Pro rutiny s oznámením posílá aplikace po 45 sekundách bez spojení text „Dash telefon je pryč“ a po připojení „Dash telefon je v dosahu“.
+Hotspot aplikace sama zapnout nesmí, Android to dovoluje jen systému. Dash telefon proto za jízdy vysílá krátký signál Bluetooth LE a ovládací telefon podle něj ukáže oznámení. Nic se nepáruje ani nepřipojuje a vysílané bajty se každou hodinu mění, cizí telefon z nich nic nepozná.
+
+Spojení je šifrované klíčem z kódu, funguje proto bezpečně i na hotspotu bez hesla. Heslo přesto nechte zapnuté, jinak vám cizí lidé budou brát data. Obě aplikace musí mít verzi 1.4.2 nebo novější. Propojení přes Bluetooth zůstává jako druhá možnost.
 
 Oprávnění a root jdou nastavit jen přímo v dash telefonu.
 
@@ -165,7 +169,7 @@ Volitelná, výchozí stav vypnuto. Po zapnutí se o nic nestaráte:
 
 - Nahrávání začne s jízdou a skončí po zaparkování. V telefonu zůstávají jen poslední 1, 3 nebo 5 minut.
 - Náraz (akcelerometr) nebo prudké brzdění (GPS) uloží buffer i dalších 15 sekund. Když telefon mezitím spadne, uloží se video při další jízdě.
-- Kdykoli jde video uložit tlačítkem v aplikaci nebo v oznámení.
+- Kdykoli jde video uložit: tlačítko v aplikaci nabídne poslední 1, 3 nebo 5 minut podle délky bufferu, tlačítko v oznámení uloží celý buffer.
 - Obraz je 1080p, 30 snímků za sekundu, H.264 z hardwarového enkodéru. Zvuk je volitelný.
 - Video leží v `Filmy/RadarWatch`. Od Androidu 11 je vedle něj soubor `.srt` s časem, rychlostí a polohou, přehrávač ho ukáže jako titulky.
 - Obraz se otočí podle toho, jak telefon drží v držáku. Ostření je pevně na dálku, aby kamera neostřila na nečistoty na skle.

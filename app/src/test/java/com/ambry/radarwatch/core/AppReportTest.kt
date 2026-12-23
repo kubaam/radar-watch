@@ -43,4 +43,10 @@ class AppReportTest {
         assertFalse(filter.isNew("Waze", "Policie, Plzeňská", 1_000))
         assertTrue(filter.isNew("Waze", "Policie, Husova", 2_000))
     }
+
+    @Test
+    fun `a reported camera is not a patrol`() {
+        for (text in listOf("Policie, 400 m", "Police reported ahead", "Policejní hlídka", "hlídka")) assertTrue(text, isPolice(text))
+        for (text in listOf("Radar 500 m", "Speed camera ahead", "Měření rychlosti")) assertFalse(text, isPolice(text))
+    }
 }

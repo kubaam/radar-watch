@@ -40,6 +40,7 @@ import com.ambry.radarwatch.core.Backup
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.GroupCode
+import com.ambry.radarwatch.core.LinkCode
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.Turn
@@ -101,11 +102,17 @@ class MainActivity : ComponentActivity() {
     private var controller by mutableStateOf(false)
     private var linkAsController = false
 
+    /** Not null while the user is linking the phones: whether this one is to control. */
+    private var linkDialog by mutableStateOf<Boolean?>(null)
+
     /** Address and name; not null while the user is choosing the other phone. */
     private var pairedPhones by mutableStateOf<List<Pair<String, String>>?>(null)
 
     private val linkPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { showPairedPhones() }
+
+    /** Without them the link works, only the dash phone has to be woken up to the hotspot by hand. */
+    private val beaconPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { LinkService.restart(this) }
     private var pendingCameraTarget: CameraTarget? = null
 
     private val watchPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -200,13 +207,19 @@ class MainActivity : ComponentActivity() {
                 message = message ?: link.message.takeIf { controller },
                 rootBusy = rootBusy,
                 sources = if (READS_OTHER_APPS) LiveSources(options.appReports, readsScreens) else null,
-                link = LinkView(linked, controller, link.connected, link.version),
+                link = LinkView(linked, controller, link.connected, link.version, LinkCode.parse(settings.linkAddress)?.text),
                 version = version,
                 update = update,
                 loadEvents = { if (controller) LinkState.flow.value.events else withContext(Dispatchers.IO) { db.recentEvents(30) } },
                 actions = if (controller) remoteActions else localActions,
                 phone = phoneActions,
             )
+            linkDialog?.let { asController ->
+                LinkDialog(
+                    asController, onCode = { linkDialog = null; askForLinkPermissions(asController); linkWith(it) },
+                    useBluetooth = { linkDialog = null; pairOverBluetooth() },
+                ) { linkDialog = null }
+            }
             pairedPhones?.let { phones ->
                 PhonePicker(phones, onPick = ::linkWith, openBluetooth = { startActivity(Intent(ACTION_BLUETOOTH_SETTINGS)) }) { pairedPhones = null }
             }
@@ -286,7 +299,7 @@ class MainActivity : ComponentActivity() {
         setDashcamAudio = ::setDashcamAudio,
         setDashcamMinutes = { change { dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(it) } },
         setDashcamPreview = { change { dashcamPreview = it } },
-        saveDashcamClip = { WatchService.start(this, WatchService.ACTION_SAVE_DASHCAM) },
+        saveDashcamClip = { WatchService.start(this, it?.let(WatchService::saveAction) ?: WatchService.ACTION_SAVE_DASHCAM) },
         setRoot = ::setRoot,
         setMonitor = { change { monitor = it } },
         switchLocationOn = ::switchLocationOn,
@@ -323,7 +336,7 @@ class MainActivity : ComponentActivity() {
         setDashcamAudio = { LinkService.send("audio", it) },
         setDashcamMinutes = { LinkService.send("minutes", it) },
         setDashcamPreview = {},
-        saveDashcamClip = { LinkService.send("do", WatchService.ACTION_SAVE_DASHCAM) },
+        saveDashcamClip = { LinkService.send("do", it?.let(WatchService::saveAction) ?: WatchService.ACTION_SAVE_DASHCAM) },
         setRoot = { onlyOnDash() },
         setMonitor = { LinkService.send("monitor", it) },
         switchLocationOn = { LinkService.send("location", true) },
@@ -355,6 +368,18 @@ class MainActivity : ComponentActivity() {
     private fun startLinking(asController: Boolean) {
         message = null
         linkAsController = asController
+        linkDialog = asController
+    }
+
+    private fun askForLinkPermissions(asController: Boolean) {
+        val needed = buildList {
+            if (Build.VERSION.SDK_INT >= 31) add(if (asController) Manifest.permission.BLUETOOTH_SCAN else Manifest.permission.BLUETOOTH_ADVERTISE)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filterNot(::granted)
+        if (needed.isNotEmpty()) beaconPermissions.launch(needed.toTypedArray())
+    }
+
+    private fun pairOverBluetooth() {
         val needed = buildList {
             if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)

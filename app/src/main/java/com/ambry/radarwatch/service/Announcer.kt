@@ -19,10 +19,9 @@ import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.Texts
+import com.ambry.radarwatch.core.Tone
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.sin
 
 /** Plays the bundled Czech voice prompts back to back, lowering other audio meanwhile. */
 class Announcer(private val context: Context, private val volume: () -> Int, private val mode: () -> SoundMode) {
@@ -44,10 +43,10 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
         LIMITS[limitKph]?.let { prompts += it }
         if (speeding) prompts += R.raw.v_slow_down
         val distance = DISTANCES.minBy { abs(it.first - distanceMeters) }.second
-        play(prompts, beeps = if (speeding) 3 else 1, distance = distance)
+        play(prompts, if (speeding) listOf(Tone.of(kind), Tone.SPEEDING) else listOf(Tone.of(kind)), distance)
     }
 
-    fun say(vararg prompts: Int, beeps: Int = 0) = play(prompts.toList(), beeps)
+    fun say(tone: Tone, vararg prompts: Int) = play(prompts.toList(), listOf(tone))
 
     fun release() {
         handler.removeCallbacksAndMessages(null)
@@ -55,14 +54,14 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
     }
 
     /** The prompts of the chosen language, which may differ from that of the phone: res/raw is Czech, res/raw-en English. */
-    internal fun voices(): Resources {
+    fun voices(): Resources {
         val configuration = Configuration(context.resources.configuration)
         configuration.setLocale(if (Texts.english) Locale.ENGLISH else Locale("cs"))
         return context.createConfigurationContext(configuration).resources
     }
 
     /** Prompts queue up, so [distance] is left out when it would no longer be true. */
-    private fun play(prompts: List<Int>, beeps: Int, distance: Int? = null) {
+    private fun play(prompts: List<Int>, tones: List<Tone>, distance: Int? = null) {
         val sound = mode()
         if (sound == SoundMode.SILENT) return
         val asked = SystemClock.elapsedRealtime()
@@ -75,10 +74,11 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
             val leadIn = ByteArray(if (bluetooth && !audio.isMusicActive) SAMPLE_RATE * 2 * LEAD_IN_MS / 1_000 else 0)
             // Nobody understands a voice that speaks over the other side of a call.
             val calling = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
+            val signal = tones.fold(ByteArray(0)) { all, tone -> all + tone.pcm(SAMPLE_RATE) + ByteArray(SAMPLE_RATE / 10 * 2) }
             val pcm = leadIn + if (sound == SoundMode.BEEP || calling) {
-                beep(maxOf(beeps, 1))
+                signal
             } else {
-                beep(beeps) + spoken.map { id -> voices().openRawResource(id).use { it.readBytes() } }
+                signal + spoken.map { id -> voices().openRawResource(id).use { it.readBytes() } }
                     .fold(ByteArray(0)) { all, part -> all + part }
             }
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -130,20 +130,6 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
         } finally {
             track.release()
         }
-    }
-
-    private fun beep(count: Int): ByteArray {
-        val on = SAMPLE_RATE * 12 / 100
-        val off = SAMPLE_RATE * 8 / 100
-        val bytes = ByteArray(count * (on + off) * 2)
-        for (n in 0 until count) for (i in 0 until on) {
-            val fade = minOf(i, on - i, 200) / 200.0
-            val sample = (sin(2 * PI * 1_100 * i / SAMPLE_RATE) * fade * 20_000).toInt()
-            val at = (n * (on + off) + i) * 2
-            bytes[at] = sample.toByte()
-            bytes[at + 1] = (sample shr 8).toByte()
-        }
-        return bytes
     }
 
     private companion object {
