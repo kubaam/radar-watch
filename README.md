@@ -1,6 +1,40 @@
+<div align="center">
+
 # Radar Watch
 
-Android aplikace, která běží pořád na pozadí a za jízdy česky hlásí radary, úsekové měření a měřené úseky. Funguje bez Google služeb i bez internetu.
+**Řekne vám o radaru dřív, než ho uvidíte.**<br>
+Česká aplikace pro Android, která sama běží na pozadí a za jízdy hlásí radary, úsekové měření a živé hlídky.<br>
+Bez účtu, bez reklam, bez Google služeb. Radary hlídá i bez internetu.
+
+[![Stáhnout APK](https://img.shields.io/github/v/release/kubaam/radar-watch?label=St%C3%A1hnout%20APK&style=for-the-badge&color=1B4F9C)](https://github.com/kubaam/radar-watch/releases/latest)
+[![Hvězdy](https://img.shields.io/github/stars/kubaam/radar-watch?style=for-the-badge&label=Hv%C4%9Bzdy&color=F2B632)](https://github.com/kubaam/radar-watch/stargazers)
+
+[English](README.en.md)
+
+<img src="docs/demo.webp" width="300" alt="Simulovaná jízda Prahou: aplikace odpočítává metry k radaru a pak k hlídce, kterou právě nahlásil jiný řidič">
+
+<sub>Záběry jsou z připravované verze 1.4.0. Živé hlídky, „Není tu“ a záloha přijdou s ní, vše ostatní už umí současná verze.</sub>
+
+</div>
+
+## Proč zrovna tahle
+
+- **Zapnete jednou a zapomenete.** Vzbudí se s rozjezdem, usne po zaparkování a restart telefonu přežije.
+- **V simulaci nezmeškala ani jeden známý radar.** 45 006 průjezdů po skutečných českých silnicích s funkční GPS, 0 bez varování. Platí pro radary v databázi, ta úplná není. [Jak se to měří](#kolik-radarů-mine)
+- **Poradí v úsekovém měření.** Ukazuje průměr a řekne, jak rychle nejvýš jet, aby na konci vyšel.
+- **Živé hlídky od vaší skupiny.** Jeden klepne, ostatní to mají za pár sekund na mapě. Šifrovaně a bez účtu.
+- **Dashcam v ceně, tedy zdarma.** Drží poslední minuty a při nárazu nebo prudkém brzdění video uloží.
+- **Nikdo nevidí, kudy jedete.** Radary, limity i mapa Česka jsou přímo v telefonu, nic z toho se za jízdy nestahuje, dokud si nezapnete podrobný podklad.
+
+<img src="docs/screens.webp" alt="Varování před radarem, živá hlídka a nastavení">
+
+## Instalace za minutu
+
+1. Stáhněte [nejnovější APK](https://github.com/kubaam/radar-watch/releases/latest) a otevřete ho v telefonu s Androidem 8 nebo novějším.
+2. Povolte polohu „Vždy“ a klepněte na „Zapnout hlídání“.
+3. Jeďte. Další verze si aplikace stahuje sama.
+
+Chybí v databázi radar, který znáte? Doplňte ho do [OpenStreetMap](https://www.openstreetmap.org/) jako `highway=speed_camera`, pomůžete tím všem. Chyby a nápady patří do [Issues](https://github.com/kubaam/radar-watch/issues).
 
 ## Jak radary pozná
 
@@ -9,7 +43,7 @@ Android aplikace, která běží pořád na pozadí a za jízdy česky hlásí r
 | GPS + databáze | Pevné radary, semafory s kamerou, úseková měření, úseky vyhrazené pro mobilní radary | Hlavní zdroj, přesný tak, jak jsou přesná data |
 | Vlastní hlášení | Místa uložená tlačítkem „Radar tady“ | Jen v tomto telefonu |
 | Kamera (volitelná, výchozí stav vypnuto) | Cedule „Měření rychlosti“, „Úsekové měření“, „Radar“ (čtení textu přímo v telefonu) | Doplněk, telefon musí být v držáku |
-| Skupina řidičů (volitelné) | Hlídky a radary, které právě nahlásil někdo se stejným kódem. Dorazí asi za půl sekundy a platí hodinu | Tak dobrá, jak hlásí členové |
+| Skupina řidičů (volitelné) | Hlídky a radary, které právě nahlásil někdo se stejným kódem. Dorazí do několika sekund a platí hodinu | Tak dobrá, jak hlásí členové |
 | Waze a další navigace (volitelné) | Varování před hlídkou přečtené z obrazovky nebo z oznámení aplikací Waze, Mapy Google, Mapy.com, Radarbot, Sygic a TomTom AmiGO, i z druhého telefonu | Neověřeno se skutečnou navigací: záleží, zda varování zpřístupní jako text |
 | Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Gatsometer, Redflex, Tattile a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
 
