@@ -97,7 +97,7 @@ class MissRateTest {
             Conditions("other noise", 2, 1.0, 1.7, 0.0),
             Conditions("speeding", 3, 1.4, 1.7, 0.0),
             Conditions("bad GPS", 4, 1.0, 3.5, 0.0),
-        ).sumOf(::missesUnder)
+        ).parallelStream().mapToInt(::missesUnder).sum() // Each has a random generator of its own.
         assertTrue("missed $working cameras", working == 0)
         // Nothing can help when the car also turns while GPS is silent, so a few remain.
         val withOutages = missesUnder(Conditions("outages", 5, 1.2, 1.7, 1.0))
@@ -106,17 +106,29 @@ class MissRateTest {
 
     @Test
     fun `the shown speed limit belongs to the road`() {
-        val file = RoadFile(ByteBuffer.wrap(File("src/main/assets/limits_cz.bin").readBytes()))
+        val bytes = File("src/main/assets/limits_cz.bin").readBytes()
         val random = Random(6)
+        // The drives share one random generator, so they are made in order; judging them is independent.
+        val counts = routes().filter { it.road.size > 1 }
+            .map { it to drive(it.road, random, Conditions("limits", 6, 1.0, 1.7, 0.0)) }.chunked(200).toList()
+            .parallelStream().map { drives -> judge(RoadFile(ByteBuffer.wrap(bytes)), drives) }.toList()
+        val (right, wrong, blank, rightlyBlank, borrowed) = List(5) { i -> counts.sumOf { it[i] } }
+        println("LIMITS right=$right wrong=$wrong blank=$blank, road without a limit: blank=$rightlyBlank borrowed=$borrowed")
+        assertTrue("wrong $wrong of $right", wrong < right * 0.02)
+        assertTrue("blank $blank of $right", blank < right * 0.05)
+    }
+
+    /** Seconds with the limit right, wrong, blank, and on a road without a known limit blank or borrowed. */
+    private fun judge(file: RoadFile, drives: List<Pair<Route, List<Triple<GeoPoint, Double, Long>>>>): IntArray {
         var right = 0
         var wrong = 0
         var blank = 0
         var borrowed = 0
         var rightlyBlank = 0
-        for (route in routes().filter { it.road.size > 1 }) {
+        for ((route, positions) in drives) {
             val filter = FixFilter()
             val limits = RoadLimits(file)
-            for ((at, speed, time) in drive(route.road, random, Conditions("limits", 6, 1.0, 1.7, 0.0))) {
+            for ((at, speed, time) in positions) {
                 val fix = filter.accept(at.lat, at.lon, time, 8.0, speed, null) ?: continue
                 val shown = limits.onFix(fix)
                 val here = route.road.zipWithNext().filter { (a, b) -> metersToRoad(at, a, b) < SETTLING_METERS }
@@ -132,9 +144,7 @@ class MissRateTest {
                 }
             }
         }
-        println("LIMITS right=$right wrong=$wrong blank=$blank, road without a limit: blank=$rightlyBlank borrowed=$borrowed")
-        assertTrue("wrong $wrong of $right", wrong < right * 0.02)
-        assertTrue("blank $blank of $right", blank < right * 0.05)
+        return intArrayOf(right, wrong, blank, rightlyBlank, borrowed)
     }
 
     private fun metersToRoad(at: GeoPoint, a: Vertex, b: Vertex): Double {

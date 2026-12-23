@@ -53,29 +53,44 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         }
     }
 
+    /** Android quietly slows a long scan down, and Bluetooth may be switched on only during the ride. */
+    private val bleTick = object : Runnable {
+        override fun run() {
+            stopBle()
+            if (bluetooth?.isEnabled == true) {
+                val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
+                bluetooth.bluetoothLeScanner?.startScan(anyDevice(), settings, bleCallback)
+            }
+            handler.postDelayed(this, BLE_PERIOD_MS)
+        }
+    }
+
+    private fun stopBle() {
+        if (bluetooth?.isEnabled == true) bluetooth.bluetoothLeScanner?.stopScan(bleCallback)
+    }
+
     fun start(asRoot: Boolean) {
         if (running) return
         running = true
-        if (asRoot) rootScanner = RootOps.openWifiScanner()
+        // Older versions have no such command, and nobody would notice that it fails.
+        if (asRoot && Build.VERSION.SDK_INT >= 30) rootScanner = RootOps.openWifiScanner()
         ContextCompat.registerReceiver(
             context, wifiReceiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
             ContextCompat.RECEIVER_EXPORTED,
         )
         handler.post(wifiTick)
-        if (bluetooth?.isEnabled == true) {
-            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
-            bluetooth.bluetoothLeScanner?.startScan(anyDevice(), settings, bleCallback)
-        }
+        handler.post(bleTick)
     }
 
     fun stop() {
         if (!running) return
         running = false
         handler.removeCallbacks(wifiTick)
+        handler.removeCallbacks(bleTick)
         rootScanner?.destroy()
         rootScanner = null
         context.unregisterReceiver(wifiReceiver)
-        if (bluetooth?.isEnabled == true) bluetooth.bluetoothLeScanner?.stopScan(bleCallback)
+        stopBle()
     }
 
     /**
@@ -107,5 +122,6 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
     private companion object {
         const val TAG = "RadarWatch"
         const val WIFI_PERIOD_MS = 10_000L
+        const val BLE_PERIOD_MS = 5 * 60_000L
     }
 }

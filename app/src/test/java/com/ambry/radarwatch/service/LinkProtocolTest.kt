@@ -24,13 +24,13 @@ class LinkProtocolTest {
             WatchState(
                 mode = Mode.DRIVING, fix = Fix(50.0, 14.5, 25.0, 359.5, timeMs = 0), ahead = listOf(CameraAhead(near, 111.0)),
                 around = listOf(near), sectionAverageKph = 81.5, sectionLimitKph = 80, sectionAdviceKph = 72, roadLimitKph = 90, gpsOff = true, signCameraOn = true,
-                cameraCount = 1234, updating = true, eventVersion = 7, legalWarning = "Pozor", internet = "Bluetooth",
+                cameraCount = 1234, hiddenCount = 3, nearby = near, groupOnline = true, updating = true, eventVersion = 7, legalWarning = "Pozor", internet = "Bluetooth",
                 dashcamRecording = true, dashcamBufferSeconds = 60, dashcamSavedCount = 2, dashcamSaving = true,
             ),
             Options(
                 watching = true, sound = SoundMode.BEEP, warnMeters = 700, speedingMargin = 10, screen = ScreenMode.DRIVE, radio = true, signs = true,
                 dashcam = true, dashcamMinutes = 5, dashcamAudio = true, root = true, monitor = true,
-                backgroundLocation = false, appReports = true, volume = 40, quietAtLimit = true, warnSignals = false, warnZones = false,
+                backgroundLocation = false, appReports = true, volume = 40, quietAtLimit = true, warnSignals = false, warnZones = false, group = "RW-abc",
             ),
             listOf(1_700_000_000_000 to "Řádek\n„s uvozovkami“"), "Zpráva", "1.3.0",
         )
@@ -53,6 +53,8 @@ class LinkProtocolTest {
         assertEquals(81.5, old.state.sectionAverageKph!!, 0.0)
         assertEquals(ScreenMode.DRIVE, old.options.screen)
         assertEquals(null, old.version)
+        assertEquals("tells that the phone cannot hide places on command", null, old.state.hiddenCount)
+        assertEquals("", old.options.group)
 
         val sent = JSONObject(Snapshot(WatchState(), Options()).encode())
         val wanted = JSONObject(OLD)

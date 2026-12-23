@@ -51,7 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.Fix
+import androidx.compose.runtime.produceState
 import com.ambry.radarwatch.core.MapColors
+import com.ambry.radarwatch.core.isSunUp
 import com.ambry.radarwatch.core.MapMotion
 import com.ambry.radarwatch.core.MapView
 import com.ambry.radarwatch.core.RoadCell
@@ -138,6 +140,15 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
     val palette = when (display.colors) {
         MapColors.DARK -> DarkMap
         MapColors.LIGHT -> LightMap
+        MapColors.SUN -> {
+            val now by produceState(System.currentTimeMillis()) {
+                while (true) {
+                    delay(60_000)
+                    value = System.currentTimeMillis()
+                }
+            }
+            if (isSunUp(fix.lat, fix.lon, now)) LightMap else DarkMap
+        }
         MapColors.SYSTEM -> if (isSystemInDarkTheme()) DarkMap else LightMap
     }
 

@@ -4,7 +4,7 @@ enum class SoundMode { VOICE, BEEP, SILENT }
 
 enum class Turn { AUTO, PORTRAIT, LANDSCAPE }
 
-enum class MapColors { DARK, LIGHT, SYSTEM }
+enum class MapColors { DARK, LIGHT, SYSTEM, SUN }
 
 /** How this phone draws the screen. Unlike [Options] it is never shared with the linked phone. */
 data class Display(
@@ -47,6 +47,8 @@ data class Options(
     val quietAtLimit: Boolean = false,
     val warnSignals: Boolean = true,
     val warnZones: Boolean = true,
+    /** See [GroupCode]; empty without a group. */
+    val group: String = "",
 ) {
     companion object {
         val VOLUMES = listOf(40, 70, 100)

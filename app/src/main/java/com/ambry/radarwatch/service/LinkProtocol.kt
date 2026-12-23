@@ -38,6 +38,9 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("gpsOff", state.gpsOff)
     put("signCamera", state.signCameraOn)
     put("cameras", state.cameraCount)
+    put("hidden", state.hiddenCount)
+    put("nearby", state.nearby?.encode())
+    put("groupOnline", state.groupOnline)
     put("updating", state.updating)
     put("eventVersion", state.eventVersion)
     put("legal", state.legalWarning)
@@ -71,6 +74,7 @@ private fun Options.encode() = JSONObject().apply {
     put("quiet", quietAtLimit)
     put("signals", warnSignals)
     put("zones", warnZones)
+    put("group", group)
 }
 
 private fun SpeedCamera.encode() = JSONObject().apply {
@@ -103,6 +107,9 @@ fun decodeSnapshot(line: String): Snapshot {
         gpsOff = json.optBoolean("gpsOff"),
         signCameraOn = json.optBoolean("signCamera"),
         cameraCount = json.optInt("cameras"),
+        hiddenCount = json.optionalInt("hidden"),
+        nearby = json.optJSONObject("nearby")?.camera(),
+        groupOnline = json.optBoolean("groupOnline"),
         updating = json.optBoolean("updating"),
         eventVersion = json.optInt("eventVersion"),
         legalWarning = json.optionalText("legal"),
@@ -133,6 +140,7 @@ fun decodeSnapshot(line: String): Snapshot {
             quietAtLimit = it.optBoolean("quiet", default.quietAtLimit),
             warnSignals = it.optBoolean("signals", default.warnSignals),
             warnZones = it.optBoolean("zones", default.warnZones),
+            group = it.optString("group", default.group),
         )
     }
     val events = json.getJSONArray("events").objects().map { it.getLong("at") to it.getString("text") }

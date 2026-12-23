@@ -25,6 +25,12 @@ class SectionTracker {
 
     val limitKph: Int? get() = open?.limitKph
 
+    /**
+     * Inside a section the average is what counts and it has a warning of its own, but only for the limit of the section:
+     * the driver may have turned off it, or the limit of the section may not be known.
+     */
+    fun watchesLimit(roadLimitKph: Int?): Boolean = open != null && limitKph != null && limitKph == roadLimitKph
+
     /** True for all gantries along the section being measured. Sections that follow it are not covered. */
     fun covers(camera: SpeedCamera): Boolean {
         val section = open ?: return false

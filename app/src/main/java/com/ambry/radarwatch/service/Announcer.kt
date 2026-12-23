@@ -1,11 +1,14 @@
 package com.ambry.radarwatch.service
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -30,7 +33,7 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
                 CameraKind.SIGNAL -> R.raw.v_signal
                 CameraKind.SECTION -> R.raw.v_section
                 CameraKind.ZONE -> R.raw.v_zone
-                CameraKind.REPORTED -> R.raw.v_reported
+                CameraKind.REPORTED, CameraKind.PATROL -> R.raw.v_reported
             },
         )
         LIMITS[limitKph]?.let { prompts += it }
@@ -55,7 +58,12 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
             val waited = SystemClock.elapsedRealtime() - asked
             if (waited > EXPIRED_MS) return@post
             val spoken = if (distance == null || waited > STALE_MS) prompts else listOf(prompts.first(), distance) + prompts.drop(1)
-            val pcm = if (sound == SoundMode.BEEP) {
+            val bluetooth = playsOverBluetooth()
+            // A car radio falls asleep in silence and swallows the beginning of whatever wakes it up.
+            val leadIn = ByteArray(if (bluetooth && !audio.isMusicActive) SAMPLE_RATE * 2 * LEAD_IN_MS / 1_000 else 0)
+            // Nobody understands a voice that speaks over the other side of a call.
+            val calling = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
+            val pcm = leadIn + if (sound == SoundMode.BEEP || calling) {
                 beep(maxOf(beeps, 1))
             } else {
                 beep(beeps) + spoken.map { id -> context.resources.openRawResource(id).use { it.readBytes() } }
@@ -65,14 +73,22 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
                 .setAudioAttributes(ATTRIBUTES).build()
             audio.requestAudioFocus(focus)
             try {
-                writeAndWait(pcm)
+                writeAndWait(pcm, if (bluetooth) BLUETOOTH_DELAY_MS else SPEAKER_DELAY_MS)
             } finally {
                 audio.abandonAudioFocusRequest(focus)
             }
         }
     }
 
-    private fun writeAndWait(pcm: ByteArray) {
+    /** Without a way to ask for the output of navigation prompts, any connected Bluetooth sound is taken for it. */
+    private fun playsOverBluetooth(): Boolean {
+        val outputs = if (Build.VERSION.SDK_INT >= 33) audio.getAudioDevicesForAttributes(ATTRIBUTES)
+        else audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        return outputs.any { it.type in BLUETOOTH_OUTPUTS }
+    }
+
+    /** [delayMs] is how much longer than the phone thinks the last word is on its way to the speaker. */
+    private fun writeAndWait(pcm: ByteArray, delayMs: Long) {
         val track = try {
             AudioTrack.Builder()
                 .setAudioAttributes(ATTRIBUTES)
@@ -92,7 +108,13 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
             track.write(pcm, 0, pcm.size)
             track.setVolume(volume() / 100f)
             track.play()
-            Thread.sleep(pcm.size * 1000L / 2 / SAMPLE_RATE + 150)
+            val frames = pcm.size / 2
+            val lengthMs = frames * 1000L / SAMPLE_RATE
+            Thread.sleep(lengthMs)
+            // The output may have opened late, and releasing the track would cut the end off.
+            val deadline = SystemClock.elapsedRealtime() + MAX_LATE_MS
+            while (track.playbackHeadPosition < frames && SystemClock.elapsedRealtime() < deadline) Thread.sleep(20)
+            Thread.sleep(delayMs)
         } finally {
             track.release()
         }
@@ -117,6 +139,15 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
         const val SAMPLE_RATE = 22_050
         const val STALE_MS = 2_000L
         const val EXPIRED_MS = 15_000L
+        const val LEAD_IN_MS = 500
+        const val SPEAKER_DELAY_MS = 150L
+        const val BLUETOOTH_DELAY_MS = 400L
+        const val MAX_LATE_MS = 1_000L
+
+        @SuppressLint("InlinedApi") // Older versions just never report the two newer types.
+        val BLUETOOTH_OUTPUTS = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        )
         val ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()

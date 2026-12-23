@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -73,6 +74,9 @@ import com.ambry.radarwatch.service.WatchState
 import com.ambry.radarwatch.service.label
 import kotlin.math.roundToInt
 
+/** Where this phone reads reports from other drivers. */
+data class LiveSources(val notifications: Boolean = false, val screen: Boolean = false)
+
 /** Status bar and the usual sign on top of the map; measuring the sign would rescale the map with every change of it. */
 private val SIGN_HEIGHT = 190.dp
 
@@ -82,6 +86,12 @@ data class LinkView(val linked: Boolean, val controller: Boolean, val connected:
 class Actions(
     val toggleWatching: () -> Unit,
     val report: () -> Unit,
+    val reportPatrol: () -> Unit,
+    /** Takes the id of the camera that is not there. */
+    val hide: (String) -> Unit,
+    val restoreHidden: () -> Unit,
+    /** Code of the group, empty to leave it. */
+    val setGroup: (String) -> Unit,
     val update: () -> Unit,
     val setSound: (SoundMode) -> Unit,
     val setVolume: (Int) -> Unit,
@@ -102,7 +112,6 @@ class Actions(
     val setMonitor: (Boolean) -> Unit,
     val openAppSettings: () -> Unit,
     val switchLocationOn: () -> Unit,
-    val setAppReports: (Boolean) -> Unit,
     val openWifi: () -> Unit,
     /** True when this phone should control the other one. */
     val link: (Boolean) -> Unit,
@@ -110,7 +119,18 @@ class Actions(
 )
 
 /** Things that always concern the phone in the hand, even when it controls the other one. */
-class PhoneActions(val setDisplay: (Display) -> Unit, val checkUpdate: () -> Unit, val installUpdate: () -> Unit)
+class PhoneActions(
+    val setDisplay: (Display) -> Unit,
+    val checkUpdate: () -> Unit,
+    val installUpdate: () -> Unit,
+    val setAppReports: (Boolean) -> Unit,
+    val setScreenReports: (Boolean) -> Unit,
+    val shareGroup: (String) -> Unit,
+    /** Joins the group whose code was copied. */
+    val pasteGroup: () -> Unit,
+    val saveBackup: () -> Unit,
+    val loadBackup: () -> Unit,
+)
 
 @Composable
 fun WatchScreen(
@@ -118,6 +138,7 @@ fun WatchScreen(
     display: Display,
     message: String?,
     rootBusy: Boolean,
+    sources: LiveSources,
     link: LinkView,
     version: String,
     update: UpdateState,
@@ -137,7 +158,7 @@ fun WatchScreen(
         Box(Modifier.fillMaxSize().background(Asphalt)) {
             if (settingsOpen) {
                 BackHandler { settingsOpen = false }
-                SettingsScreen(options, display, state, message, rootBusy, link, version, update, events, actions, phone) { settingsOpen = false }
+                SettingsScreen(options, display, state, message, rootBusy, sources, link, version, update, events, actions, phone) { settingsOpen = false }
             } else {
                 DriveScreen(options, display, state, message, link, update, actions, phone) { settingsOpen = true }
             }
@@ -175,6 +196,7 @@ private fun DriveScreen(
             Column(safe.weight(0.42f).fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SignBoard(state)
+                    AbsentButton(state, actions)
                     notes()
                     DashcamWindow(state, options.dashcam && options.dashcamPreview && !link.controller)
                 }
@@ -190,6 +212,7 @@ private fun DriveScreen(
             MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = SIGN_HEIGHT, below = below)
             Column(safe.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SignBoard(state)
+                AbsentButton(state, actions)
                 notes()
                 DashcamWindow(state, options.dashcam && options.dashcamPreview && !link.controller)
             }
@@ -204,6 +227,13 @@ private fun DriveScreen(
             }
         }
     }
+}
+
+/** Below the sign, which has a fixed place above the map. */
+@Composable
+private fun ColumnScope.AbsentButton(state: WatchState, actions: Actions) {
+    val camera = state.nearby ?: return
+    BigButton("Není tu: ${camera.kind.label()}", Verge, Modifier.align(Alignment.End)) { actions.hide(camera.id) }
 }
 
 @Composable
@@ -330,8 +360,13 @@ private fun DriveButtons(options: Options, state: WatchState, actions: Actions) 
         BigButton("Zapnout hlídání", SignBlue, Modifier.fillMaxWidth(), true, actions.toggleWatching)
         return
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // An older dash phone would ignore the patrol without a word.
+    if (state.hiddenCount != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        BigButton("Hlídka tady", SignBlue, Modifier.weight(1f), state.fix != null, actions.reportPatrol)
         BigButton("Radar tady", SignRed, Modifier.weight(1f), state.fix != null, actions.report)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (state.hiddenCount == null) BigButton("Radar tady", SignRed, Modifier.weight(1f), state.fix != null, actions.report)
         if (options.dashcam) {
             val canSave = (state.dashcamRecording || state.dashcamBufferSeconds > 0) && !state.dashcamSaving
             BigButton(if (state.dashcamSaving) "Ukládám…" else "Uložit video", SignBlue, Modifier.weight(1f), canSave, actions.saveDashcamClip)

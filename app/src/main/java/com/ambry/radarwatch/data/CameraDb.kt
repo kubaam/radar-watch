@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.ambry.radarwatch.core.Backup
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.GeoBox
 import com.ambry.radarwatch.core.GeoPoint
@@ -13,7 +14,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 
 /** Kept in storage that is readable before the first unlock, therefore it must not record where the user was. */
-class CameraDb private constructor(context: Context) : SQLiteOpenHelper(context, "cameras.db", null, 1) {
+class CameraDb internal constructor(context: Context, name: String = "cameras.db") : SQLiteOpenHelper(context, name, null, 1) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -73,26 +74,59 @@ class CameraDb private constructor(context: Context) : SQLiteOpenHelper(context,
 
     fun addReport(camera: SpeedCamera) = insert(writableDatabase, camera.source, camera)
 
-    /** The user's own reports are deleted; database cameras are hidden so an update cannot bring them back. */
-    fun hide(camera: SpeedCamera) {
-        if (camera.kind == CameraKind.REPORTED) {
-            writableDatabase.delete("camera", "source=? AND ref=?", arrayOf(camera.source, camera.ref))
-        } else {
-            writableDatabase.insertWithOnConflict(
-                "hidden", null, ContentValues().apply { put("id", camera.id) }, SQLiteDatabase.CONFLICT_IGNORE,
-            )
+    /** Nothing is deleted: an update cannot bring the camera back, but the user can. */
+    fun hide(camera: SpeedCamera) = hide(writableDatabase, camera.id)
+
+    /** Hidden places that would appear again after [restoreHidden]. */
+    fun hiddenCount(): Int = readableDatabase.rawQuery(
+        "SELECT COUNT(*) FROM camera WHERE source || ':' || ref IN (SELECT id FROM hidden)", null,
+    ).use {
+        it.moveToFirst()
+        it.getInt(0)
+    }
+
+    fun restoreHidden() {
+        writableDatabase.delete("hidden", null, null)
+    }
+
+    fun backup(): Backup = Backup(
+        select("source=?", arrayOf(Backup.SOURCE_USER)),
+        readableDatabase.rawQuery("SELECT id FROM hidden", null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        },
+    )
+
+    /** Adds what the backup knows and keeps everything else. */
+    fun restore(backup: Backup) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            backup.reports.forEach { insert(db, it.source, it) }
+            backup.hidden.forEach { hide(db, it) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
+    }
+
+    private fun hide(db: SQLiteDatabase, id: String) {
+        db.insertWithOnConflict("hidden", null, ContentValues().apply { put("id", id) }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     fun near(lat: Double, lon: Double, radiusMeters: Double): List<SpeedCamera> {
         val dLat = radiusMeters / METERS_PER_DEGREE
         val dLon = dLat / cos(lat * PI / 180).coerceAtLeast(0.01)
-        return readableDatabase.rawQuery(
-            """SELECT source, ref, kind, lat, lon, limit_kph, travel_deg, either_way, end_lat, end_lon FROM camera
-               WHERE lat BETWEEN CAST(? AS REAL) AND CAST(? AS REAL)
+        return select(
+            """lat BETWEEN CAST(? AS REAL) AND CAST(? AS REAL)
                  AND lon BETWEEN CAST(? AS REAL) AND CAST(? AS REAL)
                  AND source || ':' || ref NOT IN (SELECT id FROM hidden)""",
             arrayOf("${lat - dLat}", "${lat + dLat}", "${lon - dLon}", "${lon + dLon}"),
+        )
+    }
+
+    private fun select(where: String, args: Array<String>): List<SpeedCamera> =
+        readableDatabase.rawQuery(
+            "SELECT source, ref, kind, lat, lon, limit_kph, travel_deg, either_way, end_lat, end_lon FROM camera WHERE $where", args,
         ).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) add(
@@ -107,7 +141,6 @@ class CameraDb private constructor(context: Context) : SQLiteOpenHelper(context,
                 )
             }
         }
-    }
 
     fun count(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM camera", null).use {
         it.moveToFirst()

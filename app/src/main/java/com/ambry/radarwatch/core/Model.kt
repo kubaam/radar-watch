@@ -15,6 +15,9 @@ enum class CameraKind {
     /** Start of a stretch designated for measuring with mobile radars. */
     ZONE,
     REPORTED,
+
+    /** Police seen by another driver just now; never stored. */
+    PATROL,
 }
 
 data class GeoPoint(val lat: Double, val lon: Double)

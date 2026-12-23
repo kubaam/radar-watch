@@ -46,7 +46,12 @@ import com.ambry.radarwatch.core.CameraAlert
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.FixFilter
+import com.ambry.radarwatch.core.GroupCode
+import com.ambry.radarwatch.core.HidePrompt
 import com.ambry.radarwatch.core.IncidentDetector
+import com.ambry.radarwatch.core.Patrol
+import com.ambry.radarwatch.core.PatrolBoard
+import com.ambry.radarwatch.core.ReportFilter
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.RoadLimits
 import com.ambry.radarwatch.core.SectionEvent
@@ -54,6 +59,7 @@ import com.ambry.radarwatch.core.SectionTracker
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.core.TrackPoint
+import com.ambry.radarwatch.core.TripMeter
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.mayCaptureWifi
 import com.ambry.radarwatch.data.CameraDb
@@ -99,6 +105,11 @@ class WatchService : LifecycleService() {
     private val incidents = IncidentDetector()
     private lateinit var limits: RoadLimits
     private val speeding = SpeedingAlarm()
+    private val trip = TripMeter()
+    private val hidePrompt = HidePrompt()
+    private val patrols = PatrolBoard()
+    private var group: GroupFeed? = null
+    private var groupCode = ""
     private var roadLimit: Int? = null
     private var loaded: List<SpeedCamera> = emptyList()
     private var loadedAt: Pair<Double, Double>? = null
@@ -110,7 +121,7 @@ class WatchService : LifecycleService() {
     private var riding = false
     private var ridingSince = 0L
     private var capturing = false
-    private val appReports = HashMap<Pair<String, String>, Long>()
+    private val appReports = ReportFilter()
     private var lastSignAt = -SIGN_COOLDOWN_MS
     private var shownStatus: Any = ""
     private val radioHits = HashMap<String, Long>()
@@ -253,10 +264,8 @@ class WatchService : LifecycleService() {
     }
 
     private fun onAppReport(report: Pair<String, String>) {
-        val now = SystemClock.elapsedRealtime()
-        if (mode != Mode.DRIVING || now - (appReports[report] ?: -APP_REPORT_COOLDOWN_MS) < APP_REPORT_COOLDOWN_MS) return
-        appReports[report] = now
         val (app, text) = report
+        if (mode != Mode.DRIVING || !appReports.isNew(app, text, SystemClock.elapsedRealtime())) return
         event("$app: $text")
         announcer.say(R.raw.v_reported, beeps = 1)
         notifyAlert("$app: $text", null)
@@ -283,6 +292,8 @@ class WatchService : LifecycleService() {
     private fun perform(action: String?) {
         when (action) {
             ACTION_REPORT -> worker.post(::report)
+            ACTION_PATROL -> worker.post(::reportPatrol)
+            ACTION_RESTORE -> worker.post(::restoreHidden)
             ACTION_UPDATE -> {
                 lifecycleScope.launch { update(force = true) }
                 AppUpdater.run(this, force = true)
@@ -304,6 +315,8 @@ class WatchService : LifecycleService() {
         worker.removeCallbacksAndMessages(null)
         thread.quitSafely()
         thread.join(3_000)
+        if (!thread.isAlive) finishTrip()
+        group?.close()
         mode = Mode.OFF
         locations.removeUpdates(gpsListener)
         locations.removeUpdates(passiveListener)
@@ -318,6 +331,7 @@ class WatchService : LifecycleService() {
             WatchState(
                 eventVersion = it.eventVersion + 1,
                 cameraCount = it.cameraCount,
+                hiddenCount = it.hiddenCount,
             )
         }
         super.onDestroy()
@@ -342,6 +356,8 @@ class WatchService : LifecycleService() {
                 return true
             } catch (e: SecurityException) {
                 Log.w(TAG, "Camera not allowed from the background: ${e.message}")
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Android refused a start with the camera: ${e.message}")
             }
         }
         cameraTypeGranted = false
@@ -391,6 +407,10 @@ class WatchService : LifecycleService() {
         publish()
     }
 
+    private fun finishTrip() {
+        trip.finish()?.let { event(it.text()) }
+    }
+
     private fun enterParked() {
         val sensor = motionSensor() ?: return // Without the sensor nothing could wake us, so keep GPS on.
         mode = Mode.PARKED
@@ -413,6 +433,8 @@ class WatchService : LifecycleService() {
     private fun onTick() {
         if (mode != Mode.DRIVING) return
         val now = SystemClock.elapsedRealtime()
+        // Also on phones that never enter the parked mode.
+        if (now - lastMovementAt > PARK_AFTER_MS) finishTrip()
         if (!gpsEnabled()) {
             // Nothing to watch, so let the phone sleep. The GPS listener reports when location comes back.
             applyDetectors()
@@ -442,6 +464,7 @@ class WatchService : LifecycleService() {
         val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
         val signsOn = driving && settings.signs && cameraTypeGranted && unlocked && !hot
         engine.warnMeters = settings.warnMeters
+        joinGroup(if (mode == Mode.DRIVING) settings.group else "")
         val problem = when {
             !driving || !settings.dashcam || !unlocked -> null
             !cameraTypeGranted -> "Dashcam nenahrává, otevřete aplikaci a povolte kameru"
@@ -478,6 +501,26 @@ class WatchService : LifecycleService() {
         WatchState.flow.update { it.copy(signCameraOn = signsOn, internet = network?.label()) }
     }
 
+    /** Connected only while driving; the patrols of the last hour come with the connection. */
+    private fun joinGroup(code: String) {
+        if (code == groupCode) return
+        groupCode = code
+        group?.close()
+        WatchState.flow.update { it.copy(groupOnline = false) }
+        group = GroupCode.parse(code)?.let { parsed ->
+            GroupFeed(
+                parsed,
+                onPatrol = { patrol -> worker.post { onPatrol(patrol) } },
+                onOnline = { online -> worker.post { if (groupCode == code) WatchState.flow.update { it.copy(groupOnline = online) } } },
+                onSent = { sent -> worker.post { event(if (sent) "Skupina o tom ví" else "Skupině se to nepodařilo poslat, chybí internet") } },
+            )
+        }
+    }
+
+    private fun onPatrol(patrol: Patrol) {
+        if (patrols.add(patrol, System.currentTimeMillis())) event("Skupina hlásí: ${patrol.kind.label()}")
+    }
+
     private fun senseImpacts(on: Boolean) {
         if (on == sensingImpacts) return
         sensingImpacts = on
@@ -509,6 +552,7 @@ class WatchService : LifecycleService() {
         lastFix = fix
         lastFixAt = now
         dashcamStorage.addTrackPoint(TrackPoint(System.currentTimeMillis(), fix.lat, fix.lon, fix.speedKph.roundToInt()))
+        trip.onFix(fix)
         if (incidents.onSpeed(fix.speedMps, fix.timeMs)) onIncident("Prudké brzdění")
         if (fix.speedMps >= MOVING_MPS) {
             lastMovementAt = now
@@ -539,14 +583,14 @@ class WatchService : LifecycleService() {
             }
             SectionEvent.AverageTooHigh -> announcer.say(R.raw.v_average_high, beeps = 2)
         }
-        // Inside a section the average is what counts and it has a warning of its own.
-        if (tooFast && section.averageKph == null) announcer.say(R.raw.v_slow_down, beeps = 3)
+        if (tooFast && !section.watchesLimit(roadLimit)) announcer.say(R.raw.v_slow_down, beeps = 3)
     }
 
     private fun watchCameras(fix: Fix) {
-        val ahead = engine.ahead(fix, loaded.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) })
+        val known = loaded + patrols.cameras(System.currentTimeMillis())
+        val ahead = engine.ahead(fix, known.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) })
         engine.onFix(fix, ahead, covered = section::covers)?.let(::alert)
-        publish(ahead)
+        publish(ahead, hidePrompt.onFix(ahead, fix.timeMs))
     }
 
     private fun reloadIfMoved(fix: Fix) {
@@ -558,6 +602,7 @@ class WatchService : LifecycleService() {
 
     private fun alert(alert: CameraAlert) {
         val camera = alert.camera
+        trip.onWarning(camera)
         val meters = (alert.distance / 10).roundToInt() * 10
         val text = "${camera.kind.label()} za $meters m" + camera.limitKph?.let { ", limit $it" }.orEmpty()
         event(text)
@@ -604,12 +649,24 @@ class WatchService : LifecycleService() {
         notifyAlert("Cedule měření rychlosti", null)
     }
 
+    private fun freshFix(): Fix? {
+        val fix = lastFix?.takeIf { SystemClock.elapsedRealtime() - lastFixAt <= REPORT_MAX_AGE_MS }
+        if (fix == null) event("Místo nelze uložit, chybí poloha GPS")
+        return fix
+    }
+
+    /** Unlike [report], this one is over in an hour. */
+    private fun reportPatrol() {
+        val fix = freshFix() ?: return
+        val patrol = Patrol(CameraKind.PATROL, fix.lat, fix.lon, System.currentTimeMillis())
+        patrols.add(patrol, patrol.atMs)
+        group?.send(patrol)
+        event("Hlídka uložena na hodinu")
+        announcer.say(beeps = 2)
+    }
+
     private fun report() {
-        val fix = lastFix
-        if (fix == null || SystemClock.elapsedRealtime() - lastFixAt > REPORT_MAX_AGE_MS) {
-            event("Radar nelze uložit, chybí poloha GPS")
-            return
-        }
+        val fix = freshFix() ?: return
         db.addReport(
             SpeedCamera(
                 "user", System.currentTimeMillis().toString(), CameraKind.REPORTED,
@@ -617,17 +674,42 @@ class WatchService : LifecycleService() {
             ),
         )
         loadedAt = null
+        group?.let {
+            val patrol = Patrol(CameraKind.REPORTED, fix.lat, fix.lon, System.currentTimeMillis())
+            patrols.add(patrol, patrol.atMs) // So that its echo from the server is not news.
+            it.send(patrol)
+        }
         event("Radar uložen")
         announcer.say(R.raw.v_saved)
     }
 
     private fun hide(id: String) {
-        val camera = loaded.find { it.id == id } ?: return
-        // Both databases may know the same device, so hide every record at that spot.
-        loaded.filter { distanceMeters(it.lat, it.lon, camera.lat, camera.lon) < HIDE_METERS }.forEach(db::hide)
+        val patrol = patrols.find(id)
+        val camera = patrol?.toCamera() ?: loaded.find { it.id == id } ?: return
+        fun isHere(other: SpeedCamera) = distanceMeters(other.lat, other.lon, camera.lat, camera.lon) < HIDE_METERS
+        // Both databases and the group may know the same device, so hide every record at that spot. A patrol that has
+        // left takes only own reports with it, not a fixed camera that happens to stand there.
+        loaded.filter { isHere(it) && (patrol == null || it.kind == CameraKind.REPORTED) }.forEach(db::hide)
+        val now = System.currentTimeMillis()
+        if (patrols.cameras(now).any(::isHere)) {
+            val gone = Patrol(camera.kind, camera.lat, camera.lon, now, gone = true)
+            patrols.add(gone, now)
+            group?.send(gone)
+        }
         loadedAt = null
+        hidePrompt.clear()
         getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
-        event("Radar skryt")
+        event(if (patrol != null) "Hlídka odešla" else "Místo skryto, vrátit ho jde v nastavení")
+        lastFix?.let {
+            reloadIfMoved(it)
+            watchCameras(it)
+        }
+    }
+
+    private fun restoreHidden() {
+        db.restoreHidden()
+        loadedAt = null
+        event("Skrytá místa se zase hlásí")
     }
 
     private suspend fun update(force: Boolean) = updateLock.withLock {
@@ -654,17 +736,18 @@ class WatchService : LifecycleService() {
         Log.i(TAG, text)
         db.log(System.currentTimeMillis(), text)
         val count = db.count()
-        WatchState.flow.update { it.copy(eventVersion = it.eventVersion + 1, cameraCount = count) }
+        val hidden = db.hiddenCount()
+        WatchState.flow.update { it.copy(eventVersion = it.eventVersion + 1, cameraCount = count, hiddenCount = hidden) }
     }
 
-    private fun publish(ahead: List<CameraAhead> = emptyList()) {
+    private fun publish(ahead: List<CameraAhead> = emptyList(), nearby: SpeedCamera? = null) {
         val fix = lastFix
-        val around = if (fix == null) emptyList() else loaded.filter {
+        val around = if (fix == null) emptyList() else (loaded + patrols.cameras(System.currentTimeMillis())).filter {
             distanceMeters(fix.lat, fix.lon, it.lat, it.lon) <= MAP_METERS
         }
         WatchState.flow.update {
             it.copy(
-                mode = mode, fix = fix, ahead = ahead, around = around,
+                mode = mode, fix = fix, ahead = ahead, around = around, nearby = nearby,
                 gpsOff = !gpsEnabled(),
                 sectionAverageKph = section.averageKph, sectionLimitKph = section.limitKph,
                 sectionAdviceKph = section.adviceKph,
@@ -700,9 +783,10 @@ class WatchService : LifecycleService() {
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp())
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, "Radar tady", serviceAction(1, ACTION_REPORT))
-            .apply {
+            .addAction(0, "Hlídka tady", serviceAction(5, ACTION_PATROL))
+            .apply { // Android shows only three.
                 if (WatchState.flow.value.dashcamRecording) addAction(0, "Uložit video", serviceAction(4, ACTION_SAVE_DASHCAM))
+                else addAction(0, "Radar tady", serviceAction(1, ACTION_REPORT))
             }
             .addAction(0, "Vypnout", serviceAction(2, ACTION_STOP))
             .build()
@@ -733,6 +817,8 @@ class WatchService : LifecycleService() {
     companion object {
         const val ACTION_STOP = "stop"
         const val ACTION_REPORT = "report"
+        const val ACTION_PATROL = "patrol"
+        const val ACTION_RESTORE = "restore"
         const val ACTION_UPDATE = "update"
         const val ACTION_SAVE_DASHCAM = "save_dashcam"
         private const val ACTION_HIDE = "hide"
@@ -758,7 +844,6 @@ class WatchService : LifecycleService() {
         private const val REPORT_MAX_AGE_MS = 15_000L
         private const val SIGN_COOLDOWN_MS = 60_000L
         private const val SCREEN_MS = 15_000L
-        private const val APP_REPORT_COOLDOWN_MS = 2 * 60_000L
         const val MAP_METERS = 10_000.0
         private const val INCIDENT_COOLDOWN_MS = 60_000L
         private const val RADIO_COOLDOWN_MS = 10 * 60_000L
@@ -794,6 +879,16 @@ class WatchService : LifecycleService() {
             }
         }
 
+        /** The driver says that there is no camera. Works only while watching, otherwise there is none to hide. */
+        fun hide(cameraId: String) {
+            running?.let { service -> service.worker.post { service.hide(cameraId) } }
+        }
+
+        /** Places in the database were changed by somebody else than the service. */
+        fun reload() {
+            running?.let { service -> service.worker.post { service.loadedAt = null } }
+        }
+
         fun stop(context: Context) {
             context.stopService(Intent(context, WatchService::class.java))
         }
@@ -819,4 +914,5 @@ fun CameraKind.label(): String = when (this) {
     CameraKind.VARIABLE -> "Radar s proměnným limitem"
     CameraKind.ZONE -> "Měřený úsek"
     CameraKind.REPORTED -> "Nahlášený radar"
+    CameraKind.PATROL -> "Policejní hlídka"
 }

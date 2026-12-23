@@ -11,8 +11,8 @@ android {
         applicationId = "com.ambry.radarwatch"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -24,6 +24,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+    testOptions { unitTests.isReturnDefaultValues = true } // Log does nothing in tests on the computer.
     androidResources { noCompress += listOf("pcm", "bin") }
 }
 

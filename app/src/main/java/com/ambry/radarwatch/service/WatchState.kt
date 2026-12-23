@@ -22,6 +22,12 @@ data class WatchState(
     val gpsOff: Boolean = false,
     val signCameraOn: Boolean = false,
     val cameraCount: Int = 0,
+    /** Places the user has hidden. Null from a phone with version 1.3 or older, which cannot hide on command. */
+    val hiddenCount: Int? = null,
+    /** The camera that the driver can declare absent now, see [com.ambry.radarwatch.core.HidePrompt]. */
+    val nearby: SpeedCamera? = null,
+    /** Patrols of the group arrive at once. */
+    val groupOnline: Boolean = false,
     val updating: Boolean = false,
     /** Bumped whenever the event log changes. */
     val eventVersion: Int = 0,

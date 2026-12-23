@@ -78,7 +78,10 @@ class DashcamStorage(private val context: Context) {
             .forEach { File(bufferDir, it.fileName).delete() }
     }
 
-    /** Joins the buffer into a video in Movies/RadarWatch. Returns its name, or null when nothing was saved. */
+    /**
+     * Joins the buffer into a video in Movies/RadarWatch, or into more of them when the resolution changed meanwhile.
+     * Returns their names, or null when nothing was saved.
+     */
     fun exportClip(bufferMinutes: Int): String? {
         val chosen = DashcamBufferPolicy.selectClipSegments(segments(), bufferMinutes * 60_000L)
         if (chosen.isEmpty()) return null
@@ -86,7 +89,13 @@ class DashcamStorage(private val context: Context) {
             Log.w(TAG, "Not enough space for a dashcam clip")
             return null
         }
-        val name = "RadarWatch_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(chosen.first().startMs))
+        val readable = chosen.map { it to readFormats(File(bufferDir, it.fileName)) }.filter { (_, formats) -> formats.video != null }
+        return readable.groupBy { (_, formats) -> size(formats.video!!) }.values.mapNotNull(::exportJoined)
+            .joinToString(", ").ifEmpty { null }
+    }
+
+    private fun exportJoined(chosen: List<Pair<SegmentInfo, Formats>>): String? {
+        val name = "RadarWatch_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(chosen.first().first.startMs))
         val spans = try {
             if (Build.VERSION.SDK_INT >= 29) {
                 writeToGallery("$name.mp4", "video/mp4", MediaStore.Video.Media.EXTERNAL_CONTENT_URI) { uri ->
@@ -151,26 +160,23 @@ class DashcamStorage(private val context: Context) {
     }
 
     /** Copies samples without re-encoding, keeping the original camera timing. Releases [muxer]. */
-    private fun join(segments: List<SegmentInfo>, muxer: MediaMuxer): List<ClipSpan> {
+    private fun join(segments: List<Pair<SegmentInfo, Formats>>, muxer: MediaMuxer): List<ClipSpan> {
         val spans = mutableListOf<ClipSpan>()
         try {
-            val formats = segments.map { readFormats(File(bufferDir, it.fileName)) }
-            val newest = formats.lastOrNull { it.video != null }?.video ?: throw IOException("No segment is readable")
+            val newest = segments.last().second.video ?: throw IOException("No segment is readable")
             val videoTrack = muxer.addTrack(newest)
-            val audioTrack = formats.firstNotNullOfOrNull { it.audio }?.let(muxer::addTrack)
-            if (newest.containsKey(MediaFormat.KEY_ROTATION)) {
-                muxer.setOrientationHint(newest.getInteger(MediaFormat.KEY_ROTATION))
-            }
+            val audioTrack = segments.firstNotNullOfOrNull { (_, formats) -> formats.audio }?.let(muxer::addTrack)
+            muxer.setOrientationHint(
+                DashcamBufferPolicy.clipRotation(segments.map { (segment, formats) -> rotation(formats.video) to segment.durationMs }),
+            )
             synchronized(track) { track.lastOrNull() }?.let { muxer.setLocation(it.lat.toFloat(), it.lon.toFloat()) }
             muxer.start()
 
             val buffer = ByteBuffer.allocateDirect(MAX_SAMPLE_BYTES)
             val info = MediaCodec.BufferInfo()
-            var shiftUs = -segments.first().basePtsUs
+            var shiftUs = -segments.first().first.basePtsUs
             var endUs = 0L
-            for ((segment, format) in segments.zip(formats)) {
-                val video = format.video ?: continue
-                if (!sameSize(video, newest)) continue
+            for ((segment, format) in segments) {
                 // Recording was interrupted (parking, reboot): continue right after the previous file.
                 if (segment.basePtsUs + shiftUs - endUs !in -JOIN_TOLERANCE_US..JOIN_TOLERANCE_US) {
                     shiftUs = endUs + FRAME_US - segment.basePtsUs
@@ -220,8 +226,10 @@ class DashcamStorage(private val context: Context) {
         }
     }
 
-    private fun sameSize(a: MediaFormat, b: MediaFormat): Boolean =
-        listOf(MediaFormat.KEY_WIDTH, MediaFormat.KEY_HEIGHT).all { a.getInteger(it) == b.getInteger(it) }
+    private fun size(video: MediaFormat): Pair<Int, Int> = video.getInteger(MediaFormat.KEY_WIDTH) to video.getInteger(MediaFormat.KEY_HEIGHT)
+
+    private fun rotation(video: MediaFormat?): Int =
+        if (video?.containsKey(MediaFormat.KEY_ROTATION) == true) video.getInteger(MediaFormat.KEY_ROTATION) else 0
 
     private companion object {
         const val TAG = "RadarWatch"

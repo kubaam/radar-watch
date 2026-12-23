@@ -18,6 +18,7 @@ import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -25,7 +26,9 @@ import androidx.core.content.ContextCompat
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
+import com.ambry.radarwatch.core.GroupCode
 import com.ambry.radarwatch.core.Options
+import com.ambry.radarwatch.core.REPORTING_APPS
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedingAlarm
@@ -33,8 +36,12 @@ import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.ui.MainActivity
 import com.ambry.radarwatch.ui.readOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -65,6 +72,7 @@ data class LinkState(
 class LinkService : Service() {
     private lateinit var settings: Settings
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(Dispatchers.Main)
     private var link: Link? = null
     private var announcedNear: Boolean? = null
     private val announceGone = Runnable { announceNear(false) }
@@ -88,6 +96,18 @@ class LinkService : Service() {
             NotificationChannel(CHANNEL_NEAR, "Dash telefon v dosahu", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) },
         )
         mainHandler.postDelayed(checkUpdate, 60_000L)
+        // The navigation usually runs in the phone in the hand, but the dash phone is the one that warns.
+        scope.launch {
+            var sentMs = 0L
+            AppReportListener.reports.collect { (app, text) ->
+                val now = SystemClock.elapsedRealtime()
+                // Versions up to 1.3 do not know the command and would set all detectors up again each time.
+                val understood = LinkState.flow.value.connected && WatchState.flow.value.hiddenCount != null
+                if (!settings.controller || !understood || now - sentMs < FORWARD_MS) return@collect
+                sentMs = now
+                send("app", JSONObject().put("from", app).put("text", text))
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -108,6 +128,7 @@ class LinkService : Service() {
     override fun onDestroy() {
         link?.close()
         link = null
+        scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         LinkState.flow.value = LinkState()
         super.onDestroy()
@@ -301,6 +322,12 @@ class LinkService : Service() {
     @Volatile private var reply: String? = null
 
     private fun obey(command: JSONObject) {
+        if (command.getString(NAME) == "app") { // Comes by itself, so it must not erase the answer to a real command.
+            val report = command.getJSONObject(VALUE)
+            val app = report.getString("from").takeIf { it in REPORTING_APPS.values } ?: return
+            AppReportListener.reports.tryEmit(app to report.getString("text").take(AppReportListener.MAX_TEXT))
+            return
+        }
         reply = null
         val on = command.optBoolean(VALUE)
         var action: String? = null
@@ -323,6 +350,11 @@ class LinkService : Service() {
                 settings.watching = on
                 if (settings.root) RootOps.setWatched(on)
                 if (!on) WatchService.stop(this)
+            }
+            "group" -> settings.group = GroupCode.parse(command.getString(VALUE))?.text.orEmpty()
+            "hide" -> {
+                WatchService.hide(command.getString(VALUE))
+                return
             }
             "location" -> if (!settings.root || !RootOps.switchLocationOn()) reply = "Polohu zapněte přímo v dash telefonu."
             "do" -> action = command.getString(VALUE).takeIf { it in ACTIONS }
@@ -347,11 +379,15 @@ class LinkService : Service() {
         private const val ID_NEAR = 4
         private const val EVENTS = 15
         private const val UPDATE_CHECK_MS = 30 * 60_000L
+        private const val FORWARD_MS = 2_000L
         private const val GONE_AFTER_MS = 45_000L
         private const val NAME = "name"
         private const val VALUE = "value"
         private val SERVICE = UUID.fromString("5b1c7f0e-3d0a-4b57-9a53-6f2d8c1e94aa")
-        private val ACTIONS = setOf(WatchService.ACTION_REPORT, WatchService.ACTION_UPDATE, WatchService.ACTION_SAVE_DASHCAM)
+        private val ACTIONS = setOf(
+            WatchService.ACTION_REPORT, WatchService.ACTION_PATROL, WatchService.ACTION_RESTORE, WatchService.ACTION_UPDATE,
+            WatchService.ACTION_SAVE_DASHCAM,
+        )
         private val outbox = LinkedBlockingQueue<String>()
 
         /** Sends a command to the dash phone. */

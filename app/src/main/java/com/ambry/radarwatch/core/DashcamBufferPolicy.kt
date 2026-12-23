@@ -48,6 +48,10 @@ object DashcamBufferPolicy {
         }
     }
 
+    /** Rotation for the whole clip out of (rotation, duration) pairs: the one that lasted longest, not that of a fallen phone. */
+    fun clipRotation(segments: List<Pair<Int, Long>>): Int =
+        segments.groupBy({ it.first }, { it.second }).maxByOrNull { (_, durations) -> durations.sum() }?.key ?: 0
+
     /** The newest segments of the last ride that cover at least [targetMs], oldest first. */
     fun selectClipSegments(segments: List<SegmentInfo>, targetMs: Long): List<SegmentInfo> {
         val picked = ArrayDeque<SegmentInfo>()

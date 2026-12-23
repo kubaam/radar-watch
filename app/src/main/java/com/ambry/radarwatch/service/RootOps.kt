@@ -60,6 +60,21 @@ object RootOps {
             ComponentName(context, AppReportListener::class.java).flattenToString(),
     )
 
+    /** Keeps the accessibility services of other apps as they are. */
+    fun allowScreenReports(context: Context, allow: Boolean): Boolean {
+        val own = ComponentName(context, ScreenReportReader::class.java).flattenToString()
+        return run(
+            """
+            [ "$(id -u)" = 0 ] || exit 1
+            all=$(settings get secure enabled_accessibility_services) || exit 1
+            [ "${'$'}all" = null ] && all=
+            others=$(echo "${'$'}all" | tr ':' '\n' | grep -vxF '$own' | grep . | tr '\n' ':')
+            settings put secure enabled_accessibility_services "${'$'}others${if (allow) own else ""}"
+            ${if (allow) "settings put secure accessibility_enabled 1" else ""}
+            """.trimIndent(),
+        )
+    }
+
     /** Replaces this very app, so the process usually ends before the answer comes. */
     fun install(apk: File, timeoutSeconds: Long): Boolean =
         run("cat '${apk.path}' | pm install -r -S ${apk.length()}", timeoutSeconds)

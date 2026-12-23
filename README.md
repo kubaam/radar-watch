@@ -9,10 +9,21 @@ Android aplikace, která běží pořád na pozadí a za jízdy česky hlásí r
 | GPS + databáze | Pevné radary, semafory s kamerou, úseková měření, úseky vyhrazené pro mobilní radary | Hlavní zdroj, přesný tak, jak jsou přesná data |
 | Vlastní hlášení | Místa uložená tlačítkem „Radar tady“ | Jen v tomto telefonu |
 | Kamera (volitelná, výchozí stav vypnuto) | Cedule „Měření rychlosti“, „Úsekové měření“, „Radar“ (čtení textu přímo v telefonu) | Doplněk, telefon musí být v držáku |
-| Waze a další navigace (volitelné) | Hlídky a radary nahlášené řidiči, přečtené z oznámení aplikací Waze, Mapy Google, Mapy.com, Radarbot, Sygic a TomTom AmiGO ve stejném telefonu | Neověřeno se skutečnou navigací: záleží, zda aplikace oznámení o hlídce vůbec pošle |
+| Skupina řidičů (volitelné) | Hlídky a radary, které právě nahlásil někdo se stejným kódem. Dorazí asi za půl sekundy a platí hodinu | Tak dobrá, jak hlásí členové |
+| Waze a další navigace (volitelné) | Varování před hlídkou přečtené z obrazovky nebo z oznámení aplikací Waze, Mapy Google, Mapy.com, Radarbot, Sygic a TomTom AmiGO, i z druhého telefonu | Neověřeno se skutečnou navigací: záleží, zda varování zpřístupní jako text |
 | Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Gatsometer, Redflex, Tattile a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
 
-**Co telefon neumí:** zachytit samotný radarový paprsek (24 a 34 GHz) ani laser. Žádný telefon na to nemá přijímač. Mobilní hlídku mimo známé místo proto aplikace sama nepozná, může jen převzít hlášení z navigace. Waze nemá veřejné rozhraní pro stahování hlášení a otevřený zdroj pro ČR neexistuje.
+**Co telefon neumí:** zachytit samotný radarový paprsek (24 a 34 GHz) ani laser. Žádný telefon na to nemá přijímač. Mobilní hlídku mimo známé místo proto aplikace sama nepozná, může jen převzít hlášení od lidí, viz [Živé hlídky](#živé-hlídky).
+
+## Živé hlídky
+
+**Skupina řidičů.** V nastavení založte skupinu a pošlete kód ostatním. Kdo klepne na „Hlídka tady“, varuje za jízdy všechny ostatní: hlídka je na mapě a aplikace ji ohlásí i se vzdáleností, stejně jako radar. Po hodině zmizí, dřív ji zruší kdokoli tlačítkem „Není tu“. Zprávy předává veřejný server [ntfy.sh](https://ntfy.sh) bez účtu. Vidí IP adresu, čas a zašifrovaný text, ne polohu ani kód. Poloha odejde jen po klepnutí na „Hlídka tady“, „Radar tady“ nebo na „Není tu“ u hlídky. Kdo zná kód, čte i píše, posílejte ho proto jen lidem, kterým věříte.
+
+**Z obrazovky navigace.** Waze ukazuje hlídky hlavně na obrazovce. Služba v Usnadnění přečte varování, vedle kterého je vzdálenost. Vidí jen vyjmenované navigace a nic neovládá. Navigace musí být vidět, stačí i rozdělená obrazovka. Android 13 a novější může zapnutí u aplikací mimo obchod odmítnout: v informacích o aplikaci pak v nabídce se třemi tečkami povolte omezená nastavení. S rootem se služba zapne sama.
+
+**Dva telefony.** Když Waze běží v hlavním telefonu, varování jde přes Bluetooth do dash telefonu a ten ho ohlásí.
+
+**Proč ne přímo ze serverů Waze nebo Blitzer.de.** Web Waze stahování aplikacím odmítá (HTTP 403) a podmínky Blitzer.de zakazují jeho data bez svolení stahovat, předávat nebo zabudovat jinam. Otevřený zdroj živých hlídek pro ČR se najít nepodařilo.
 
 ## Kolik radarů mine
 
@@ -52,8 +63,12 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 - Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
-- Zvuk má tři režimy: hlas, jen pípání, ticho. V tichu varuje obrazovka a oznámení. Hlasitost jde snížit.
+- Zvuk má tři režimy: hlas, jen pípání, ticho. Při hovoru jen pípá. Do autorádia přes Bluetooth pošle nejdřív půl sekundy ticha, aby nespolklo začátek. V tichu varuje obrazovka a oznámení. Hlasitost jde snížit.
 - Radar se známým limitem může mlčet, dokud limit dodržujete. Kamery na semaforech a měřené úseky jdou vypnout.
+- Když radar na místě není, klepněte na „Není tu“. Tlačítko se ukáže 300 m před ním a zůstane 20 sekund. Skrytá místa jde v nastavení vrátit.
+- Po zaparkování zapíše do událostí délku, čas a průměrnou rychlost jízdy, bez míst a bez nejvyšší rychlosti.
+- Hlídání jde zapnout i vypnout dlaždicí v rychlém nastavení telefonu.
+- Vlastní radary a skrytá místa jde uložit do souboru a načíst v jiném telefonu. Soubor obsahuje jejich polohu.
 - První varování přijde podle rychlosti, nebo vždy 300, 500, 700 či 1000 m předem.
 - Obrazovka se umí sama rozsvítit a ukázat mapu, buď při varování, nebo na celou jízdu. Bez rootu k tomu potřebuje povolení zobrazovat se přes ostatní aplikace.
 
@@ -61,7 +76,7 @@ Od začátku úseku ukazuje průměrnou rychlost a varuje, když překročí lim
 
 Silnice a obce Česka jsou přímo v telefonu, mapa proto funguje bez internetu a nikdo nevidí, kudy jedete. Mezi měřeními GPS se posouvá plynule (30 snímků za sekundu, při stání se nepřekresluje). Měřítko se mění podle rychlosti a dvěma prsty.
 
-V nastavení jde zvolit zobrazení na výšku nebo na šířku, světlá mapa, sever nahoře a podrobný podklad s lesy a vodou. Podklad se stahuje z `tile.openstreetmap.org`, takže ten server vidí, kudy jedete. V cizině se použije vždy, protože tam aplikace vlastní silnice nemá.
+V nastavení jde zvolit zobrazení na výšku nebo na šířku, světlá mapa nebo barvy podle slunce, sever nahoře a podrobný podklad s lesy a vodou. Podklad se stahuje z `tile.openstreetmap.org`, takže ten server vidí, kudy jedete. V cizině se použije vždy, protože tam aplikace vlastní silnice nemá.
 
 Radary z databáze, dashcam i čtení cedulí fungují bez internetu. Pro podklad mapy a aktualizace stačí hotspot z jiného telefonu: připojte ho jednou, potom se telefon připojuje sám.
 

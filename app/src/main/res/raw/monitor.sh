@@ -7,6 +7,7 @@ MODE=/sys/module/wlan/parameters/con_mode
 STATE=/data/adb/radar-watch/monitor
 
 restore() {
+    [ -f $STATE ] || return 0 # Already restored; doing it again would leave Wi-Fi off.
     ip link set wlan0 down 2>/dev/null
     sleep 2 # The driver answers "try again" when switched right after going down.
     for _ in 1 2 3; do

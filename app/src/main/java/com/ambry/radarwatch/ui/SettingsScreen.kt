@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
+import com.ambry.radarwatch.core.GroupCode
 import com.ambry.radarwatch.core.MapColors
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
@@ -50,17 +51,18 @@ internal fun WindowInsets.bottomOnly(): WindowInsets = only(WindowInsetsSides.Bo
 
 @Composable
 internal fun SettingsScreen(
-    options: Options, display: Display, state: WatchState, message: String?, rootBusy: Boolean, link: LinkView,
+    options: Options, display: Display, state: WatchState, message: String?, rootBusy: Boolean, sources: LiveSources, link: LinkView,
     version: String, update: UpdateState, events: List<Pair<Long, String>>, actions: Actions, phone: PhoneActions, close: () -> Unit,
 ) {
     val first: @Composable () -> Unit = {
         WarningCard(options, actions)
+        LiveCard(options, state, sources, link, actions, phone)
         DisplayCard(options, display, actions, phone)
         DashcamCard(options, state, actions)
     }
     val second: @Composable () -> Unit = {
         SourcesCard(options, state, rootBusy, actions)
-        DataCard(options, state, actions)
+        DataCard(options, state, link, actions, phone)
         LinkCard(link, actions)
         UpdateCard(link, version, update, phone)
         if (events.isNotEmpty()) EventCard(events)
@@ -133,6 +135,34 @@ private fun WarningCard(options: Options, actions: Actions) = Card("Varování")
 }
 
 @Composable
+private fun LiveCard(options: Options, state: WatchState, sources: LiveSources, link: LinkView, actions: Actions, phone: PhoneActions) =
+    Card("Živé hlídky") {
+        val where = if (link.controller) "Navigace běží v tomto telefonu, varuje dash telefon." else "Navigace musí běžet v tomto telefonu."
+        Option("Z obrazovky Waze a dalších navigací", "Přečte varování, když je navigace vidět. $where", sources.screen, true, phone.setScreenReports)
+        Option("Z oznámení navigací", "Funguje i s navigací na pozadí, pokud oznámení o hlídce posílá.", sources.notifications, true, phone.setAppReports)
+        if (link.controller && state.hiddenCount == null) return@Card // The dash phone is not connected or too old for groups.
+        Column(Modifier.padding(top = 10.dp)) {
+            Labeled(
+                "Skupina řidičů",
+                when {
+                    options.group.isEmpty() -> "Tlačítko „Hlídka tady“ uvidí hned všichni, kdo mají stejný kód. Zprávy jsou šifrované, jdou přes server ntfy.sh."
+                    state.groupOnline -> "Připojeno, hlídky chodí okamžitě"
+                    else -> "Připojí se za jízdy, potřebuje internet"
+                },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (options.group.isEmpty()) {
+                    TextButton({ GroupCode.create().text.let { actions.setGroup(it); phone.shareGroup(it) } }) { Text("Založit", color = SignWhite) }
+                    TextButton(phone.pasteGroup) { Text("Vložit zkopírovaný kód", color = SignWhite) }
+                } else {
+                    TextButton({ phone.shareGroup(options.group) }) { Text("Poslat kód", color = SignWhite) }
+                    TextButton({ actions.setGroup("") }) { Text("Odejít", color = AlarmText) }
+                }
+            }
+        }
+    }
+
+@Composable
 private fun DisplayCard(options: Options, display: Display, actions: Actions, phone: PhoneActions) = Card("Obrazovka a mapa") {
     Choice(
         "Otočení", "Platí jen pro tento telefon",
@@ -141,7 +171,7 @@ private fun DisplayCard(options: Options, display: Display, actions: Actions, ph
     ) { phone.setDisplay(display.copy(turn = it)) }
     Choice(
         "Barvy mapy", "Tmavá v noci neoslňuje",
-        listOf(MapColors.DARK to "Tmavá", MapColors.LIGHT to "Světlá", MapColors.SYSTEM to "Podle systému"),
+        listOf(MapColors.DARK to "Tmavá", MapColors.LIGHT to "Světlá", MapColors.SUN to "Podle slunce", MapColors.SYSTEM to "Podle systému"),
         display.colors,
     ) { phone.setDisplay(display.copy(colors = it)) }
     Option("Otáčet mapu po směru jízdy", "Jinak je nahoře vždy sever", display.headingUp) { phone.setDisplay(display.copy(headingUp = it)) }
@@ -191,10 +221,6 @@ private fun DashcamCard(options: Options, state: WatchState, actions: Actions) =
 @Composable
 private fun SourcesCard(options: Options, state: WatchState, rootBusy: Boolean, actions: Actions) = Card("Další zdroje varování") {
     Option(
-        "Hlášení z Waze a dalších navigací", "Přečte jejich oznámení o hlídkách a radarech. Navigace musí běžet v tomto telefonu.",
-        options.appReports, true, actions.setAppReports,
-    )
-    Option(
         "Číst cedule kamerou",
         if (state.signCameraOn) "Kamera právě sleduje silnici" else "Telefon v držáku, zadní kamera na silnici. Víc hřeje.",
         options.signs, true, actions.setSigns,
@@ -211,7 +237,7 @@ private fun SourcesCard(options: Options, state: WatchState, rootBusy: Boolean, 
 }
 
 @Composable
-private fun DataCard(options: Options, state: WatchState, actions: Actions) = Card("Data a internet") {
+private fun DataCard(options: Options, state: WatchState, link: LinkView, actions: Actions, phone: PhoneActions) = Card("Data a internet") {
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Labeled(
             "Internet",
@@ -236,6 +262,18 @@ private fun DataCard(options: Options, state: WatchState, actions: Actions) = Ca
         )
         val enabled = options.watching && !state.updating
         TextButton(actions.update, enabled = enabled) { Text("Aktualizovat", color = if (enabled) SignWhite else Muted) }
+    }
+    val hidden = state.hiddenCount ?: 0
+    if (hidden > 0) Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Labeled("Skrytá místa: $hidden", "Označili jste je „Není tu“, proto se nehlásí", Modifier.weight(1f))
+        TextButton(actions.restoreHidden, enabled = options.watching) { Text("Vrátit všechna", color = if (options.watching) SignWhite else Muted) }
+    }
+    if (!link.controller) Column(Modifier.padding(vertical = 6.dp)) {
+        Labeled("Záloha", "Vlastní radary a skrytá místa. Načtení nic nesmaže, jen přidá.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(phone.saveBackup) { Text("Uložit do souboru", color = SignWhite) }
+            TextButton(phone.loadBackup) { Text("Načíst", color = SignWhite) }
+        }
     }
 }
 

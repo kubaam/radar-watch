@@ -77,7 +77,11 @@ class RoadCamera(
     private var savedCount = 0
     private var released = false
     private var lastFrameMs = 0L
+
+    /** Stays until the jobs change. Trying again with every appearance of the window would keep cutting the recording. */
     private var previewUnsupported = false
+    private var boundWindow: Preview.SurfaceProvider? = null
+    private val rebindSoon = Runnable(::rebind)
 
     /** How far the phone is turned clockwise from upright. A mount may hold it either way. */
     @Volatile private var turnedDegrees = 0
@@ -91,7 +95,11 @@ class RoadCamera(
     }
 
     init {
-        DashcamPreview.onChanged { if (!released) rebind() }
+        DashcamPreview.onChanged {
+            // Turning the phone replaces one window by another; wait for the second one.
+            mainHandler.removeCallbacks(rebindSoon)
+            mainHandler.postDelayed(rebindSoon, REBIND_AFTER_MS)
+        }
     }
 
     fun configure(wanted: CameraJobs, minutes: Int) {
@@ -105,6 +113,7 @@ class RoadCamera(
             }
         }
         if (wanted == jobs && (bound || !(wanted.signs || wanted.dashcam))) return
+        if (wanted != jobs) previewUnsupported = false
         jobs = wanted
         val provider = ProcessCameraProvider.getInstance(context)
         provider.addListener({ if (!released) bind(provider.get()) }, mainExecutor)
@@ -171,17 +180,17 @@ class RoadCamera(
             }
             .build().also { it.setSurfaceProvider(mainExecutor, ::startEncoder) }
         // A second preview feeds the small live window in the app, when it is on screen.
-        val windowProvider = if (jobs.dashcam) DashcamPreview.provider else null
+        val windowProvider = if (jobs.dashcam && !previewUnsupported) DashcamPreview.provider else null
         val window = if (windowProvider == null) null else Preview.Builder()
             .setResolutionSelector(fullHd)
             .build().also { it.setSurfaceProvider(windowProvider) }
-        previewUnsupported = false
+        boundWindow = windowProvider
         var camera = tryBind(provider, listOfNotNull(reader, recorder, window))
         if (camera == null && window != null) {
             // This phone cannot run two previews at once, so drop the window and keep recording.
             Log.w(TAG, "No live preview together with recording on this phone")
-            previewUnsupported = true
             camera = tryBind(provider, listOfNotNull(reader, recorder))
+            previewUnsupported = camera != null
         }
         if (camera != null) {
             sensorDegrees = camera.cameraInfo.sensorRotationDegrees
@@ -208,7 +217,7 @@ class RoadCamera(
 
     /** Rebinds so the live preview is added or removed as the window comes and goes. */
     private fun rebind() {
-        if (released || !bound || !jobs.dashcam) return
+        if (released || !bound || !jobs.dashcam || previewUnsupported || DashcamPreview.provider === boundWindow) return
         val provider = ProcessCameraProvider.getInstance(context)
         provider.addListener({ if (!released) bind(provider.get()) }, mainExecutor)
     }
@@ -299,5 +308,6 @@ class RoadCamera(
         const val SIGN_FRAME_PERIOD_MS = 300L
         const val SIGN_ZOOM = 2f
         const val AFTER_INCIDENT_MS = 15_000L
+        const val REBIND_AFTER_MS = 500L
     }
 }

@@ -8,6 +8,12 @@ import org.junit.Test
 import java.time.ZoneOffset
 
 class DashcamTest {
+    @Test
+    fun `a phone that fell before saving does not turn the whole clip`() {
+        assertEquals(90, DashcamBufferPolicy.clipRotation(listOf(90 to 10_000L, 90 to 10_000L, 0 to 10_000L)))
+        assertEquals(0, DashcamBufferPolicy.clipRotation(emptyList()))
+    }
+
     private fun segment(index: Int, sizeBytes: Long = 12_000_000) =
         SegmentInfo(startMs = index * 10_000L, basePtsUs = index * 10_000_000L, durationMs = 10_000, sizeBytes = sizeBytes)
 

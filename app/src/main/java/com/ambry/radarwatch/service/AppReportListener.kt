@@ -19,7 +19,7 @@ class AppReportListener : NotificationListenerService() {
     }
 
     companion object {
-        private const val MAX_TEXT = 120
+        const val MAX_TEXT = 120
 
         /** App name and text of the report. */
         val reports = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)

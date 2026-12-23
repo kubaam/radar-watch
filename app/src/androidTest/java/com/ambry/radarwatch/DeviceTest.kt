@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.ambry.radarwatch.core.Backup
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.GeoPoint
 import com.ambry.radarwatch.core.SignText
@@ -28,15 +29,17 @@ import java.util.concurrent.TimeUnit
 /** Checks the parts that need a real phone: on-device text recognition and SQLite. */
 @RunWith(AndroidJUnit4::class)
 class DeviceTest {
-    private val db = CameraDb.get(InstrumentationRegistry.getInstrumentation().targetContext)
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    // Mid-Atlantic, so the test never touches real cameras in the app's database.
+    // A file of its own: these tests would otherwise bring back places that the user has hidden.
+    private val db = CameraDb(context, "device-test.db")
     private val lat = 30.0
     private val lon = -40.0
 
     @After
     fun cleanUp() {
-        db.replaceRegion(REGION, emptyList(), 0)
+        db.close()
+        context.deleteDatabase("device-test.db")
     }
 
     @Test
@@ -61,6 +64,29 @@ class DeviceTest {
         db.replaceRegion(REGION, listOf(report), 0)
         db.hide(report)
         assertTrue(db.near(lat, lon, 500.0).isEmpty())
+        assertEquals(1, db.hiddenCount())
+        db.restoreHidden()
+        assertEquals(listOf(report), db.near(lat, lon, 500.0))
+        assertEquals(0, db.hiddenCount())
+    }
+
+    @Test
+    fun restoresBackupWithoutLosingAnything() {
+        val old = SpeedCamera("user", "1", CameraKind.REPORTED, lat, lon, travelDeg = 90)
+        val hidden = SpeedCamera("test", "2", CameraKind.SPOT, lat, lon)
+        db.addReport(old)
+        db.replaceRegion(REGION, listOf(hidden), 0)
+        db.hide(hidden)
+        val backup = Backup.decode(db.backup().encode())
+        assertEquals(Backup(listOf(old), setOf(hidden.id)), backup)
+
+        db.restoreHidden()
+        db.hide(old)
+        val new = old.copy(ref = "3")
+        db.addReport(new)
+        db.restore(backup)
+        assertEquals(listOf(new), db.near(lat, lon, 500.0))
+        assertEquals(setOf(old, new), db.backup().reports.toSet())
     }
 
     /** Draws a sign on a Full HD "road" frame and runs it through the same recogniser as the service. */

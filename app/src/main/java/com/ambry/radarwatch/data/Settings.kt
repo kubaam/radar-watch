@@ -50,6 +50,9 @@ class Settings(context: Context) {
     var warnSignals by flag(true)
     var warnZones by flag(true)
 
+    /** Code of the group that shares patrols, empty without one. */
+    var group by text("")
+
     private var turnName by text("")
     private var colorsName by text("")
     private var headingUp by flag(true)

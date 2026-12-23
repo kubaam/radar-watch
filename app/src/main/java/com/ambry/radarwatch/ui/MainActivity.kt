@@ -3,6 +3,7 @@ package com.ambry.radarwatch.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -11,6 +12,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
 import android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
 import android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
@@ -20,6 +22,7 @@ import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
 import android.provider.Settings.ACTION_WIFI_SETTINGS
 import android.provider.Settings.Panel
 import android.provider.Settings.canDrawOverlays
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -33,8 +36,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.ambry.radarwatch.core.Backup
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
+import com.ambry.radarwatch.core.GroupCode
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.Turn
@@ -44,11 +49,17 @@ import com.ambry.radarwatch.service.AppUpdater
 import com.ambry.radarwatch.service.LinkService
 import com.ambry.radarwatch.service.LinkState
 import com.ambry.radarwatch.service.RootOps
+import com.ambry.radarwatch.service.ScreenReportReader
 import com.ambry.radarwatch.service.WatchService
 import com.ambry.radarwatch.service.WatchState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.time.LocalDate
 
 fun readOptions(context: Context, settings: Settings) = Options(
     watching = settings.watching,
@@ -70,6 +81,7 @@ fun readOptions(context: Context, settings: Settings) = Options(
     quietAtLimit = settings.quietAtLimit,
     warnSignals = settings.warnSignals,
     warnZones = settings.warnZones,
+    group = settings.group,
     appReports = context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context),
 )
 
@@ -80,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private var options by mutableStateOf(Options())
     private var display by mutableStateOf(Display())
     private var message by mutableStateOf<String?>(null)
+    private var readsScreens by mutableStateOf(false)
     private var rootBusy by mutableStateOf(false)
     private var linked by mutableStateOf(false)
     private var controller by mutableStateOf(false)
@@ -121,12 +134,59 @@ class MainActivity : ComponentActivity() {
         if (allowed) setDashcamAudio(true) else message = "Nahrávání zvuku potřebuje přístup k mikrofonu."
     }
 
+    private val backupTarget = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) lifecycleScope.launch { message = withContext(Dispatchers.IO) { writeBackup(uri) } }
+    }
+
+    private val backupSource = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) lifecycleScope.launch { message = withContext(Dispatchers.IO) { readBackup(uri) } }
+    }
+
+    private fun writeBackup(uri: Uri): String = try {
+        val backup = CameraDb.get(this).backup()
+        val out = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open $uri")
+        out.use { it.write(backup.encode().toByteArray()) }
+        "Záloha uložena: vlastních radarů ${backup.reports.size}, skrytých míst ${backup.hidden.size}."
+    } catch (e: IOException) {
+        Log.w(TAG, "Backup not written", e)
+        "Zálohu se nepodařilo uložit."
+    }
+
+    private fun readBackup(uri: Uri): String = try {
+        val source = contentResolver.openInputStream(uri) ?: throw IOException("Cannot open $uri")
+        val bytes = source.use { input ->
+            val all = ByteArrayOutputStream()
+            val part = ByteArray(8_192)
+            while (all.size() <= Backup.MAX_BYTES) {
+                val read = input.read(part)
+                if (read < 0) break
+                all.write(part, 0, read)
+            }
+            all.toByteArray()
+        }
+        if (bytes.size > Backup.MAX_BYTES) throw JSONException("The file is too big for a backup")
+        val backup = Backup.decode(String(bytes))
+        val db = CameraDb.get(this)
+        db.restore(backup)
+        val hidden = db.hiddenCount()
+        WatchState.flow.update { it.copy(hiddenCount = hidden) }
+        WatchService.reload()
+        "Záloha načtena: vlastních radarů ${backup.reports.size}, skrytých míst ${backup.hidden.size}."
+    } catch (e: IOException) {
+        Log.w(TAG, "Backup not read", e)
+        "Soubor se nepodařilo přečíst."
+    } catch (e: JSONException) {
+        Log.w(TAG, "Not a backup", e)
+        "Tohle není platná záloha Radar Watch."
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         settings = Settings(this)
         val db = CameraDb.get(this)
         refresh()
+        if (savedInstanceState == null) obey(intent)
         val version = AppUpdater.installedVersion(this)
         setContent {
             val update by AppUpdater.flow.collectAsStateWithLifecycle()
@@ -136,6 +196,7 @@ class MainActivity : ComponentActivity() {
                 display = display,
                 message = message ?: link.message.takeIf { controller },
                 rootBusy = rootBusy,
+                sources = LiveSources(options.appReports, readsScreens),
                 link = LinkView(linked, controller, link.connected, link.version),
                 version = version,
                 update = update,
@@ -156,7 +217,37 @@ class MainActivity : ComponentActivity() {
         },
         checkUpdate = { AppUpdater.run(this, force = true) },
         installUpdate = ::installUpdate,
+        setAppReports = ::setAppReports,
+        setScreenReports = ::setScreenReports,
+        shareGroup = ::shareGroup,
+        pasteGroup = ::pasteGroup,
+        saveBackup = { backupTarget.launch("radar-watch-${LocalDate.now()}.json") },
+        loadBackup = { backupSource.launch(arrayOf("*/*")) },
     )
+
+    /** The tile asks for watching this way when Android would not let it start the service itself. */
+    private fun obey(intent: Intent) {
+        // Reopening from recent apps repeats the old intent.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.component?.className == TURN_ON && !settings.watching && !settings.controller) toggleWatching()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        obey(intent)
+    }
+
+    private fun shareGroup(code: String) {
+        val text = "Hlídky v Radar Watch: zkopíruj tuhle zprávu a v aplikaci dej Nastavení, Živé hlídky, Vložit zkopírovaný kód.\n$code"
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+    }
+
+    private fun pasteGroup() {
+        val copied = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
+        val code = copied?.let { GroupCode.parse(it.toString()) }
+        message = if (code == null) "Ve schránce není kód skupiny. Zkopírujte celou zprávu, ve které přišel." else null
+        if (code != null) (if (controller) remoteActions else localActions).setGroup(code.text)
+    }
 
     private fun installUpdate() {
         message = null
@@ -171,6 +262,10 @@ class MainActivity : ComponentActivity() {
     private val localActions = Actions(
         toggleWatching = ::toggleWatching,
         report = { WatchService.start(this, WatchService.ACTION_REPORT) },
+        reportPatrol = { WatchService.start(this, WatchService.ACTION_PATROL) },
+        hide = WatchService::hide,
+        restoreHidden = { WatchService.start(this, WatchService.ACTION_RESTORE) },
+        setGroup = { change { group = it } },
         update = { WatchService.start(this, WatchService.ACTION_UPDATE) },
         setSound = { change { sound = it } },
         setVolume = { change { volume = it } },
@@ -190,7 +285,6 @@ class MainActivity : ComponentActivity() {
         setRoot = ::setRoot,
         setMonitor = { change { monitor = it } },
         switchLocationOn = ::switchLocationOn,
-        setAppReports = ::setAppReports,
         openWifi = {
             startActivity(Intent(if (Build.VERSION.SDK_INT >= 29) Panel.ACTION_WIFI else ACTION_WIFI_SETTINGS))
         },
@@ -205,6 +299,10 @@ class MainActivity : ComponentActivity() {
     private val remoteActions = Actions(
         toggleWatching = { LinkService.send("watching", !LinkState.flow.value.options.watching) },
         report = { LinkService.send("do", WatchService.ACTION_REPORT) },
+        reportPatrol = { LinkService.send("do", WatchService.ACTION_PATROL) },
+        hide = { LinkService.send("hide", it) },
+        restoreHidden = { LinkService.send("do", WatchService.ACTION_RESTORE) },
+        setGroup = { LinkService.send("group", it) },
         update = { LinkService.send("do", WatchService.ACTION_UPDATE) },
         setSound = { LinkService.send("sound", it.name) },
         setVolume = { LinkService.send("volume", it) },
@@ -224,7 +322,6 @@ class MainActivity : ComponentActivity() {
         setRoot = { onlyOnDash() },
         setMonitor = { LinkService.send("monitor", it) },
         switchLocationOn = { LinkService.send("location", true) },
-        setAppReports = { onlyOnDash() },
         openWifi = ::onlyOnDash,
         openAppSettings = ::onlyOnDash,
         link = ::startLinking,
@@ -282,9 +379,10 @@ class MainActivity : ComponentActivity() {
 
     private fun unlink() {
         settings.linkAddress = ""
+        val controlled = settings.controller
         settings.controller = false
         LinkService.stop(this)
-        WatchState.flow.value = WatchState()
+        if (controlled) WatchState.flow.value = WatchState()
         refresh()
         reapply()
     }
@@ -308,6 +406,7 @@ class MainActivity : ComponentActivity() {
     private fun refresh() {
         options = readOptions(this, settings)
         display = settings.display
+        readsScreens = ScreenReportReader.isOn(this)
         requestedOrientation = when (display.turn) {
             Turn.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
             Turn.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -405,6 +504,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun setScreenReports(on: Boolean) {
+        message = null
+        lifecycleScope.launch {
+            val done = settings.root && withContext(Dispatchers.IO) { RootOps.allowScreenReports(this@MainActivity, on) }
+            if (!done) {
+                message = "V Usnadnění zapněte nebo vypněte „Radar Watch: hlídky z navigace“. Když to Android odmítne, otevřete informace " +
+                    "o aplikaci a v nabídce se třemi tečkami povolte omezená nastavení."
+                startActivity(Intent(ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            refresh()
+            if (done) readsScreens = on // Android connects the service a moment later.
+        }
+    }
+
     private fun switchLocationOn() {
         lifecycleScope.launch {
             val done = settings.root && withContext(Dispatchers.IO) { RootOps.switchLocationOn() }
@@ -420,6 +533,9 @@ class MainActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     companion object {
+        const val TURN_ON = "com.ambry.radarwatch.ui.TurnOn"
+        private const val TAG = "RadarWatch"
+
         /** Whether the driver can see the map right now. */
         @Volatile var visible = false
             private set
