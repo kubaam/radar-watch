@@ -84,7 +84,7 @@ Warnings based on a database are legal in Czechia, jammers are not. Germany, Swi
 
 ## Licence
 
-The code is under [GPL-3.0](LICENSE): use it, change it, share it, and keep your version open under the same licence. The bundled camera and map data keep their own licences from the table above.
+The code is under [GPL-3.0](LICENSE): use it, change it, share it, and keep your version open under the same licence. An [exception](LICENSE-EXCEPTION.md) lets you publish it together with the closed Google ML Kit, which reads road signs. The bundled camera and map data keep their own licences from the table above.
 
 ## Build
 

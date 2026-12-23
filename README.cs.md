@@ -189,7 +189,7 @@ V Česku jsou upozornění podle databáze povolená, zakázané jsou rušičky 
 
 ## Licence
 
-Kód je pod [GPL-3.0](LICENSE): používejte ho, upravujte a šiřte, svou verzi ale nechte otevřenou pod stejnou licencí. Přibalená data o radarech a mapa mají vlastní licence podle tabulky výše.
+Kód je pod [GPL-3.0](LICENSE): používejte ho, upravujte a šiřte, svou verzi ale nechte otevřenou pod stejnou licencí. [Výjimka](LICENSE-EXCEPTION.md) dovoluje vydat ji společně s uzavřenou knihovnou Google ML Kit, která čte cedule. Přibalená data o radarech a mapa mají vlastní licence podle tabulky výše.
 
 ## Sestavení
 
