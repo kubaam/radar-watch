@@ -13,8 +13,6 @@ Bez účtu, bez reklam, bez Google služeb. Radary hlídá i bez internetu.
 
 <img src="docs/demo.cs.webp" width="300" alt="Simulovaná jízda Prahou: aplikace odpočítává metry k radaru a pak k hlídce, kterou právě nahlásil jiný řidič">
 
-<sub>Záběry jsou z připravované verze 1.4.0. Živé hlídky, „Není tu“, záloha a angličtina přijdou s ní, vše ostatní už umí současná verze.</sub>
-
 </div>
 
 ## Proč zrovna tahle

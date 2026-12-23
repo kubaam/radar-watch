@@ -12,7 +12,7 @@ No account, no ads, no Google services. Camera warnings work offline.
 
 <img src="docs/demo.webp" width="300" alt="Simulated drive through Prague: the app counts down to a speed camera and then to a patrol just reported by another driver">
 
-<sub>Recorded with version 1.4.0 on a POCO F1. English, live patrols, hiding a place and backups come with that version.</sub>
+<sub>Recorded on a POCO F1 during a simulated drive.</sub>
 
 </div>
 
@@ -40,8 +40,8 @@ Download the [latest APK](https://github.com/kubaam/radar-watch/releases/latest)
 |---|---|---|
 | GPS + database | Fixed cameras, red-light cameras, average-speed sections, stretches reserved for mobile radars | Main source, as good as the data |
 | Own reports | Places saved with “Camera here” | Stored in the phone |
-| Driver group (optional, 1.4.0) | Patrols and cameras just reported by somebody with the same code, valid for an hour | As good as the members |
-| Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic and TomTom AmiGO, read from notifications and since 1.4.0 from the screen | Not verified with the real apps |
+| Driver group (optional) | Patrols and cameras just reported by somebody with the same code, valid for an hour | As good as the members |
+| Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic and TomTom AmiGO, read from notifications or from the screen | Not verified with the real apps |
 | Rear camera (optional) | Czech speed check signs, read on the device | Extra, needs a phone mount |
 | Wi‑Fi and Bluetooth | Transmitters of Jenoptik, Gatsometer, Redflex, Tattile and others by MAC address | Catches few |
 
