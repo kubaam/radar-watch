@@ -11,9 +11,9 @@ Bez účtu, bez reklam, bez Google služeb. Radary hlídá i bez internetu.
 
 [English](README.md)
 
-<img src="docs/demo.webp" width="300" alt="Simulovaná jízda Prahou: aplikace odpočítává metry k radaru a pak k hlídce, kterou právě nahlásil jiný řidič">
+<img src="docs/demo.cs.webp" width="300" alt="Simulovaná jízda Prahou: aplikace odpočítává metry k radaru a pak k hlídce, kterou právě nahlásil jiný řidič">
 
-<sub>Záběry jsou z připravované verze 1.4.0. Živé hlídky, „Není tu“ a záloha přijdou s ní, vše ostatní už umí současná verze.</sub>
+<sub>Záběry jsou z připravované verze 1.4.0. Živé hlídky, „Není tu“, záloha a angličtina přijdou s ní, vše ostatní už umí současná verze.</sub>
 
 </div>
 
@@ -26,7 +26,7 @@ Bez účtu, bez reklam, bez Google služeb. Radary hlídá i bez internetu.
 - **Dashcam v ceně, tedy zdarma.** Drží poslední minuty a při nárazu nebo prudkém brzdění video uloží.
 - **Nikdo nevidí, kudy jedete.** Radary, limity i mapa Česka jsou přímo v telefonu, nic z toho se za jízdy nestahuje, dokud si nezapnete podrobný podklad.
 
-<img src="docs/screens.webp" alt="Varování před radarem, živá hlídka a nastavení">
+<img src="docs/screens.cs.webp" alt="Varování před radarem, živá hlídka a nastavení">
 
 ## Instalace za minutu
 
