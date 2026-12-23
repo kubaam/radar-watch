@@ -12,7 +12,7 @@ No account, no ads, no Google services. Camera warnings work offline.
 
 <img src="docs/demo.webp" width="300" alt="Simulated drive through Prague: the app counts down to a speed camera and then to a patrol just reported by another driver">
 
-<sub>Recorded with version 1.4.0 on a POCO F1. Live patrols, hiding a place and backups come with that version.</sub>
+<sub>Recorded with version 1.4.0 on a POCO F1. English, live patrols, hiding a place and backups come with that version.</sub>
 
 </div>
 
@@ -26,20 +26,20 @@ No account, no ads, no Google services. Camera warnings work offline.
 - **Private.** Cameras, limits and the map of Czechia are stored in the phone, nothing is fetched on the way unless you turn on the detailed background.
 - **Two phones.** An old phone in the car does the work, yours controls it over Bluetooth.
 
-The interface and the voice are in Czech. The road map and speed limits cover Czechia; camera data is downloaded for other countries as well.
+Texts and voice are in English or Czech, by the language of the phone or your choice. The road map and speed limits cover Czechia; camera data is downloaded for other countries as well.
 
 <img src="docs/screens.webp" alt="A camera ahead, a live patrol and the settings">
 
 ## Install
 
-Download the [latest APK](https://github.com/kubaam/radar-watch/releases/latest), open it on Android 8 or newer, allow location all the time and tap „Zapnout hlídání“.
+Download the [latest APK](https://github.com/kubaam/radar-watch/releases/latest), open it on Android 8 or newer, allow location all the time and tap “Start watching”.
 
 ## How it finds cameras
 
 | Source | What it finds | Reliability |
 |---|---|---|
 | GPS + database | Fixed cameras, red-light cameras, average-speed sections, stretches reserved for mobile radars | Main source, as good as the data |
-| Own reports | Places saved with „Radar tady“ | Stored in the phone |
+| Own reports | Places saved with “Camera here” | Stored in the phone |
 | Driver group (optional, 1.4.0) | Patrols and cameras just reported by somebody with the same code, valid for an hour | As good as the members |
 | Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic and TomTom AmiGO, read from notifications and since 1.4.0 from the screen | Not verified with the real apps |
 | Rear camera (optional) | Czech speed check signs, read on the device | Extra, needs a phone mount |
