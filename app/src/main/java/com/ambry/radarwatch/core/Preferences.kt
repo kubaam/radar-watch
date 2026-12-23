@@ -8,6 +8,7 @@ enum class MapColors { DARK, LIGHT, SYSTEM, SUN }
 
 /** How this phone draws the screen. Unlike [Options] it is never shared with the linked phone. */
 data class Display(
+    val language: Language = Language.AUTO,
     val turn: Turn = Turn.AUTO,
     val colors: MapColors = MapColors.DARK,
     /** The map turns so that the car always goes up. */

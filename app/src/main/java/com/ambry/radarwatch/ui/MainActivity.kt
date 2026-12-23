@@ -43,6 +43,7 @@ import com.ambry.radarwatch.core.GroupCode
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.Turn
+import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.service.AppUpdater
@@ -52,15 +53,15 @@ import com.ambry.radarwatch.service.RootOps
 import com.ambry.radarwatch.service.ScreenReportReader
 import com.ambry.radarwatch.service.WatchService
 import com.ambry.radarwatch.service.WatchState
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.time.LocalDate
 
 fun readOptions(context: Context, settings: Settings) = Options(
     watching = settings.watching,
@@ -110,7 +111,7 @@ class MainActivity : ComponentActivity() {
         if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
             startWatching()
         } else {
-            message = "Bez přesné polohy nejde radary hlídat. Povolte ji v nastavení aplikace."
+            message = tr("Bez přesné polohy nejde radary hlídat. Povolte ji v nastavení aplikace.", "Cameras cannot be watched without the precise location. Allow it in the app settings.")
         }
     }
 
@@ -125,14 +126,14 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             message = when (target) {
-                CameraTarget.DASHCAM -> "Palubní kamera potřebuje přístup ke kameře."
-                else -> "Čtení cedulí potřebuje přístup ke kameře."
+                CameraTarget.DASHCAM -> tr("Palubní kamera potřebuje přístup ke kameře.", "The dashcam needs access to the camera.")
+                else -> tr("Čtení cedulí potřebuje přístup ke kameře.", "Reading signs needs access to the camera.")
             }
         }
     }
 
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) setDashcamAudio(true) else message = "Nahrávání zvuku potřebuje přístup k mikrofonu."
+        if (allowed) setDashcamAudio(true) else message = tr("Nahrávání zvuku potřebuje přístup k mikrofonu.", "Recording sound needs access to the microphone.")
     }
 
     private val backupTarget = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -147,10 +148,10 @@ class MainActivity : ComponentActivity() {
         val backup = CameraDb.get(this).backup()
         val out = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open $uri")
         out.use { it.write(backup.encode().toByteArray()) }
-        "Záloha uložena: vlastních radarů ${backup.reports.size}, skrytých míst ${backup.hidden.size}."
+        tr("Záloha uložena: vlastních radarů ${backup.reports.size}, skrytých míst ${backup.hidden.size}.", "Backup saved. Own cameras: ${backup.reports.size}, hidden places: ${backup.hidden.size}.")
     } catch (e: IOException) {
         Log.w(TAG, "Backup not written", e)
-        "Zálohu se nepodařilo uložit."
+        tr("Zálohu se nepodařilo uložit.", "The backup could not be saved.")
     }
 
     private fun readBackup(uri: Uri): String = try {
@@ -172,13 +173,13 @@ class MainActivity : ComponentActivity() {
         val hidden = db.hiddenCount()
         WatchState.flow.update { it.copy(hiddenCount = hidden) }
         WatchService.reload()
-        "Záloha načtena: vlastních radarů ${backup.reports.size}, skrytých míst ${backup.hidden.size}."
+        tr("Záloha načtena: vlastních radarů ${backup.reports.size}, skrytých míst ${backup.hidden.size}.", "Backup loaded. Own cameras: ${backup.reports.size}, hidden places: ${backup.hidden.size}.")
     } catch (e: IOException) {
         Log.w(TAG, "Backup not read", e)
-        "Soubor se nepodařilo přečíst."
+        tr("Soubor se nepodařilo přečíst.", "The file could not be read.")
     } catch (e: JSONException) {
         Log.w(TAG, "Not a backup", e)
-        "Tohle není platná záloha Radar Watch."
+        tr("Tohle není platná záloha Radar Watch.", "This is not a valid Radar Watch backup.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -213,8 +214,10 @@ class MainActivity : ComponentActivity() {
 
     private val phoneActions = PhoneActions(
         setDisplay = {
+            val language = display.language
             settings.display = it
-            refresh()
+            // The texts are not observed, so the whole screen is built again.
+            if (it.language != language) recreate() else refresh()
         },
         checkUpdate = { AppUpdater.run(this, force = true) },
         installUpdate = ::installUpdate,
@@ -239,21 +242,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun shareGroup(code: String) {
-        val text = "Hlídky v Radar Watch: zkopíruj tuhle zprávu a v aplikaci dej Nastavení, Živé hlídky, Vložit zkopírovaný kód.\n$code"
+        val text = tr("Hlídky v Radar Watch: zkopíruj tuhle zprávu a v aplikaci dej Nastavení, Živé hlídky, Vložit zkopírovaný kód.\n$code", "Patrols in Radar Watch: copy this message and in the app choose Settings, Live patrols, Paste a copied code.\n$code")
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
     }
 
     private fun pasteGroup() {
         val copied = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
         val code = copied?.let { GroupCode.parse(it.toString()) }
-        message = if (code == null) "Ve schránce není kód skupiny. Zkopírujte celou zprávu, ve které přišel." else null
+        message = if (code == null) tr("Ve schránce není kód skupiny. Zkopírujte celou zprávu, ve které přišel.", "There is no group code in the clipboard. Copy the whole message it came in.") else null
         if (code != null) (if (controller) remoteActions else localActions).setGroup(code.text)
     }
 
     private fun installUpdate() {
         message = null
         if (!settings.root && !packageManager.canRequestPackageInstalls()) {
-            message = "Povolte aplikaci instalovat aktualizace, vraťte se a klepněte na instalaci znovu."
+            message = tr("Povolte aplikaci instalovat aktualizace, vraťte se a klepněte na instalaci znovu.", "Allow the app to install updates, come back and tap install again.")
             startActivity(Intent(ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
             return
         }
@@ -330,7 +333,7 @@ class MainActivity : ComponentActivity() {
     )
 
     private fun onlyOnDash() {
-        Toast.makeText(this, "Tohle jde nastavit jen přímo v dash telefonu.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, tr("Tohle jde nastavit jen přímo v dash telefonu.", "This can be set only directly in the dash phone."), Toast.LENGTH_LONG).show()
     }
 
     private fun change(edit: Settings.() -> Unit) {
@@ -343,7 +346,7 @@ class MainActivity : ComponentActivity() {
         message = null
         change { screen = mode }
         if (mode != ScreenMode.MANUAL && !settings.root && !canDrawOverlays(this)) {
-            message = "Aby se aplikace mohla sama otevřít, povolte jí zobrazení přes ostatní aplikace."
+            message = tr("Aby se aplikace mohla sama otevřít, povolte jí zobrazení přes ostatní aplikace.", "Allow the app to display over other apps so that it can open by itself.")
             startActivity(Intent(ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", packageName, null)))
         }
     }
@@ -360,7 +363,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showPairedPhones() {
         if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
-            message = "Propojení telefonů potřebuje přístup k Bluetooth."
+            message = tr("Propojení telefonů potřebuje přístup k Bluetooth.", "Linking phones needs access to Bluetooth.")
             return
         }
         val adapter = getSystemService(BluetoothManager::class.java).adapter
@@ -490,7 +493,7 @@ class MainActivity : ComponentActivity() {
                 if (ok && on && !settings.watching) RootOps.setWatched(false)
                 ok
             }
-            if (done) settings.root = on else message = "Root přístup se nepodařilo získat. Povolte aplikaci v Magisku."
+            if (done) settings.root = on else message = tr("Root přístup se nepodařilo získat. Povolte aplikaci v Magisku.", "Could not get root access. Allow the app in Magisk.")
             rootBusy = false
             refresh()
             reapply()
@@ -510,8 +513,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val done = settings.root && withContext(Dispatchers.IO) { RootOps.allowScreenReports(this@MainActivity, on) }
             if (!done) {
-                message = "V Usnadnění zapněte nebo vypněte „Radar Watch: hlídky z navigace“. Když to Android odmítne, otevřete informace " +
-                    "o aplikaci a v nabídce se třemi tečkami povolte omezená nastavení."
+                message = tr(
+                    "V Usnadnění zapněte nebo vypněte „Radar Watch: hlídky z navigace“. Když to Android odmítne, otevřete informace " +
+                        "o aplikaci a v nabídce se třemi tečkami povolte omezená nastavení.",
+                    "Turn “Radar Watch: patrols from navigation” on or off in Accessibility. If Android refuses, open the app info and " +
+                        "allow restricted settings in the menu with three dots.",
+                )
                 startActivity(Intent(ACTION_ACCESSIBILITY_SETTINGS))
             }
             refresh()

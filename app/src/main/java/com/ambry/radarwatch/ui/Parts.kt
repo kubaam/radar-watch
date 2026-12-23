@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ambry.radarwatch.core.tr
 
 // Colours of Czech road signs on asphalt.
 internal val Asphalt = Color(0xFF20262B)
@@ -65,7 +66,7 @@ internal fun BoxScope.Attribution() {
 internal fun LimitSign(limit: Int, size: Dp, modifier: Modifier = Modifier) {
     Box(
         modifier.size(size).background(SignWhite, CircleShape).padding(size / 30).border(size / 8, SignRed, CircleShape)
-            .clearAndSetSemantics { contentDescription = "Limit $limit kilometrů v hodině" },
+            .clearAndSetSemantics { contentDescription = tr("Limit $limit kilometrů v hodině", "Limit $limit kilometres per hour") },
         contentAlignment = Alignment.Center,
     ) {
         Text("$limit", color = Color.Black, fontSize = (size.value * if (limit > 99) 0.31f else 0.4f).sp, fontWeight = FontWeight.Bold)

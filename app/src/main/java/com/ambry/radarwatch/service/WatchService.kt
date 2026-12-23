@@ -52,8 +52,8 @@ import com.ambry.radarwatch.core.IncidentDetector
 import com.ambry.radarwatch.core.Patrol
 import com.ambry.radarwatch.core.PatrolBoard
 import com.ambry.radarwatch.core.ReportFilter
-import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.RoadLimits
+import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SectionEvent
 import com.ambry.radarwatch.core.SectionTracker
 import com.ambry.radarwatch.core.SpeedCamera
@@ -62,11 +62,15 @@ import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.TripMeter
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.mayCaptureWifi
+import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.CameraUpdater
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.data.roadsOf
 import com.ambry.radarwatch.ui.MainActivity
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -74,9 +78,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.concurrent.thread
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * The always-on part. While parked it only waits for the hardware motion sensor; once the car
@@ -138,11 +139,11 @@ class WatchService : LifecycleService() {
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) = onLocation(location)
         override fun onProviderEnabled(provider: String) {
-            if (mode == Mode.DRIVING) enterDriving("poloha zapnuta") else publish()
+            if (mode == Mode.DRIVING) enterDriving(tr("poloha zapnuta", "location on")) else publish()
         }
 
         override fun onProviderDisabled(provider: String) {
-            event("Poloha je v telefonu vypnutá")
+            event(tr("Poloha je v telefonu vypnutá", "Location is off in the phone"))
             publish()
         }
 
@@ -153,7 +154,7 @@ class WatchService : LifecycleService() {
     /** Free ride on positions that other apps request while we are parked. */
     private val passiveListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            if (mode == Mode.PARKED && location.hasSpeed() && location.speed >= MOVING_MPS) enterDriving("cizí poloha")
+            if (mode == Mode.PARKED && location.hasSpeed() && location.speed >= MOVING_MPS) enterDriving(tr("cizí poloha", "position of another app"))
         }
 
         override fun onProviderEnabled(provider: String) = Unit
@@ -165,14 +166,14 @@ class WatchService : LifecycleService() {
 
     private val motionListener = object : TriggerEventListener() {
         override fun onTrigger(event: TriggerEvent) {
-            worker.post { if (mode == Mode.PARKED) enterDriving("pohybový senzor") }
+            worker.post { if (mode == Mode.PARKED) enterDriving(tr("pohybový senzor", "motion sensor")) }
         }
     }
 
     private val impactListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val (x, y, z) = event.values
-            if (incidents.onAcceleration(sqrt((x * x + y * y + z * z).toDouble())) && riding) onIncident("Náraz")
+            if (incidents.onAcceleration(sqrt((x * x + y * y + z * z).toDouble())) && riding) onIncident(tr("Náraz", "Impact"))
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -181,7 +182,7 @@ class WatchService : LifecycleService() {
     /** A charger or a car radio connecting usually means that a ride is about to start. */
     private val carReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            worker.post { if (mode == Mode.PARKED) enterDriving("připojeno napájení nebo Bluetooth") }
+            worker.post { if (mode == Mode.PARKED) enterDriving(tr("připojeno napájení nebo Bluetooth", "power or Bluetooth connected")) }
         }
     }
 
@@ -212,7 +213,7 @@ class WatchService : LifecycleService() {
         radio = RadioScanner(this) { maker, mac -> worker.post { onRadioHit(maker, mac) } }
         monitor = WifiMonitor(
             onHit = { maker, mac -> worker.post { onRadioHit(maker, mac) } },
-            onUnsupported = { worker.post { settings.monitor = false; event("Čip Wi‑Fi neumí zachytávat veškerý provoz") } },
+            onUnsupported = { worker.post { settings.monitor = false; event(tr("Čip Wi‑Fi neumí zachytávat veškerý provoz", "The Wi‑Fi chip cannot capture all traffic")) } },
         )
         limits = RoadLimits(roadsOf(this))
         dashcamStorage = DashcamStorage(this)
@@ -235,10 +236,10 @@ class WatchService : LifecycleService() {
             onClipSaved = { name ->
                 worker.post {
                     if (name != null) {
-                        event("Video uloženo: Filmy/RadarWatch/$name")
+                        event(tr("Video uloženo: Filmy/RadarWatch/$name", "Video saved: Movies/RadarWatch/$name"))
                         announcer.say(beeps = 2)
                     } else {
-                        event("Video se neuložilo, buffer je prázdný nebo chybí místo")
+                        event(tr("Video se neuložilo, buffer je prázdný nebo chybí místo", "Video not saved, the buffer is empty or storage is full"))
                     }
                 }
             },
@@ -249,10 +250,10 @@ class WatchService : LifecycleService() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RadarWatch:driving").apply { setReferenceCounted(false) }
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_STATUS, "Stav hlídání", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL_STATUS, tr("Stav hlídání", "Watching status"), NotificationManager.IMPORTANCE_LOW),
         )
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ALERT, "Výstrahy", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(CHANNEL_ALERT, tr("Výstrahy", "Warnings"), NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null) // The announcer speaks instead.
             },
         )
@@ -377,7 +378,7 @@ class WatchService : LifecycleService() {
     @SuppressLint("MissingPermission") // goForeground() has already failed without the location permission.
     private fun begin() {
         updater.seedIfEmpty()
-        event("Hlídání zapnuto")
+        event(tr("Hlídání zapnuto", "Watching started"))
         locations.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 5_000, 0f, passiveListener, thread.looper)
         enterDriving("start")
         worker.postDelayed(tick, TICK_MS)
@@ -449,7 +450,7 @@ class WatchService : LifecycleService() {
         }
         if (!gpsLostSaid && now - lastFixAt > GPS_LOST_MS) {
             gpsLostSaid = true
-            event("Ztracen signál GPS")
+            event(tr("Ztracen signál GPS", "GPS signal lost"))
             announcer.say(R.raw.v_gps_lost)
         }
         applyDetectors()
@@ -467,9 +468,9 @@ class WatchService : LifecycleService() {
         joinGroup(if (mode == Mode.DRIVING) settings.group else "")
         val problem = when {
             !driving || !settings.dashcam || !unlocked -> null
-            !cameraTypeGranted -> "Dashcam nenahrává, otevřete aplikaci a povolte kameru"
-            hot -> "Dashcam nenahrává, telefon se přehřívá"
-            !dashcamStorage.hasSpace() -> "Dashcam nenahrává, v telefonu dochází místo"
+            !cameraTypeGranted -> tr("Dashcam nenahrává, otevřete aplikaci a povolte kameru", "Dashcam is not recording, open the app and allow the camera")
+            hot -> tr("Dashcam nenahrává, telefon se přehřívá", "Dashcam is not recording, the phone is overheating")
+            !dashcamStorage.hasSpace() -> tr("Dashcam nenahrává, v telefonu dochází místo", "Dashcam is not recording, the phone is running out of storage")
             else -> null
         }
         if (problem != dashcamProblem) {
@@ -512,13 +513,13 @@ class WatchService : LifecycleService() {
                 parsed,
                 onPatrol = { patrol -> worker.post { onPatrol(patrol) } },
                 onOnline = { online -> worker.post { if (groupCode == code) WatchState.flow.update { it.copy(groupOnline = online) } } },
-                onSent = { sent -> worker.post { event(if (sent) "Skupina o tom ví" else "Skupině se to nepodařilo poslat, chybí internet") } },
+                onSent = { sent -> worker.post { event(if (sent) tr("Skupina o tom ví", "The group knows") else tr("Skupině se to nepodařilo poslat, chybí internet", "Could not tell the group, no internet")) } },
             )
         }
     }
 
     private fun onPatrol(patrol: Patrol) {
-        if (patrols.add(patrol, System.currentTimeMillis())) event("Skupina hlásí: ${patrol.kind.label()}")
+        if (patrols.add(patrol, System.currentTimeMillis())) event(tr("Skupina hlásí: ${patrol.kind.label()}", "Group reports: ${patrol.kind.label()}"))
     }
 
     private fun senseImpacts(on: Boolean) {
@@ -536,7 +537,7 @@ class WatchService : LifecycleService() {
         val now = SystemClock.elapsedRealtime()
         if (!sensingImpacts || now - lastIncidentAt < INCIDENT_COOLDOWN_MS) return
         lastIncidentAt = now
-        event("$what, ukládám video")
+        event(tr("$what, ukládám video", "$what, saving video"))
         ContextCompat.getMainExecutor(this).execute { if (mode != Mode.OFF) roadCamera.onIncident() }
     }
 
@@ -553,7 +554,7 @@ class WatchService : LifecycleService() {
         lastFixAt = now
         dashcamStorage.addTrackPoint(TrackPoint(System.currentTimeMillis(), fix.lat, fix.lon, fix.speedKph.roundToInt()))
         trip.onFix(fix)
-        if (incidents.onSpeed(fix.speedMps, fix.timeMs)) onIncident("Prudké brzdění")
+        if (incidents.onSpeed(fix.speedMps, fix.timeMs)) onIncident(tr("Prudké brzdění", "Hard braking"))
         if (fix.speedMps >= MOVING_MPS) {
             lastMovementAt = now
             gpsLostSaid = false
@@ -573,12 +574,12 @@ class WatchService : LifecycleService() {
         when (change) {
             null -> Unit
             SectionEvent.Started -> {
-                event("Začátek úsekového měření")
+                event(tr("Začátek úsekového měření", "Average-speed section starts"))
                 announcer.say(R.raw.v_section_start)
             }
             is SectionEvent.Ended -> {
                 val limit = change.limitKph?.let { " (limit $it)" }.orEmpty()
-                event("Konec úseku, průměr ${change.averageKph.roundToInt()} km/h$limit")
+                event(tr("Konec úseku, průměr ${change.averageKph.roundToInt()} km/h$limit", "Section ends, average ${change.averageKph.roundToInt()} km/h$limit"))
                 announcer.say(R.raw.v_section_end)
             }
             SectionEvent.AverageTooHigh -> announcer.say(R.raw.v_average_high, beeps = 2)
@@ -604,7 +605,7 @@ class WatchService : LifecycleService() {
         val camera = alert.camera
         trip.onWarning(camera)
         val meters = (alert.distance / 10).roundToInt() * 10
-        val text = "${camera.kind.label()} za $meters m" + camera.limitKph?.let { ", limit $it" }.orEmpty()
+        val text = tr("${camera.kind.label()} za $meters m", "${camera.kind.label()} in $meters m") + camera.limitKph?.let { ", limit $it" }.orEmpty()
         event(text)
         if (settings.screen != ScreenMode.MANUAL) lightUp()
         val quiet = settings.quietAtLimit && camera.limitKph != null && !alert.speeding
@@ -614,7 +615,7 @@ class WatchService : LifecycleService() {
             this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        notifyAlert(text, NotificationCompat.Action(0, "Není tu", hide))
+        notifyAlert(text, NotificationCompat.Action(0, tr("Není tu", "Not there"), hide))
     }
 
     /** Wakes the screen and brings the map up. The app keeps it on while driving. */
@@ -636,23 +637,23 @@ class WatchService : LifecycleService() {
         val now = SystemClock.elapsedRealtime()
         if (mode != Mode.DRIVING || now - (radioHits[mac] ?: -RADIO_COOLDOWN_MS) < RADIO_COOLDOWN_MS) return
         radioHits[mac] = now
-        event("Vysílač $maker v dosahu ($mac)")
+        event(tr("Vysílač $maker v dosahu ($mac)", "$maker transmitter in range ($mac)"))
         announcer.say(R.raw.v_radio, beeps = 1)
-        notifyAlert("V dosahu vysílá technika $maker", null)
+        notifyAlert(tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range"), null)
     }
 
     private fun onSign() {
         val now = SystemClock.elapsedRealtime()
         if (mode != Mode.DRIVING || now - lastSignAt < SIGN_COOLDOWN_MS) return
         lastSignAt = now
-        event("Kamera přečetla ceduli měření rychlosti")
+        event(tr("Kamera přečetla ceduli měření rychlosti", "The camera read a speed check sign"))
         announcer.say(R.raw.v_sign, beeps = 1)
-        notifyAlert("Cedule měření rychlosti", null)
+        notifyAlert(tr("Cedule měření rychlosti", "Speed check sign"), null)
     }
 
     private fun freshFix(): Fix? {
         val fix = lastFix?.takeIf { SystemClock.elapsedRealtime() - lastFixAt <= REPORT_MAX_AGE_MS }
-        if (fix == null) event("Místo nelze uložit, chybí poloha GPS")
+        if (fix == null) event(tr("Místo nelze uložit, chybí poloha GPS", "The place cannot be saved, no GPS position"))
         return fix
     }
 
@@ -662,7 +663,7 @@ class WatchService : LifecycleService() {
         val patrol = Patrol(CameraKind.PATROL, fix.lat, fix.lon, System.currentTimeMillis())
         patrols.add(patrol, patrol.atMs)
         group?.send(patrol)
-        event("Hlídka uložena na hodinu")
+        event(tr("Hlídka uložena na hodinu", "Patrol saved for an hour"))
         announcer.say(beeps = 2)
     }
 
@@ -680,7 +681,7 @@ class WatchService : LifecycleService() {
             patrols.add(patrol, patrol.atMs) // So that its echo from the server is not news.
             it.send(patrol)
         }
-        event("Radar uložen")
+        event(tr("Radar uložen", "Camera saved"))
         announcer.say(R.raw.v_saved)
     }
 
@@ -700,7 +701,7 @@ class WatchService : LifecycleService() {
         loadedAt = null
         hidePrompt.clear()
         getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
-        event(if (patrol != null) "Hlídka odešla" else "Místo skryto, vrátit ho jde v nastavení")
+        event(if (patrol != null) tr("Hlídka odešla", "The patrol has left") else tr("Místo skryto, vrátit ho jde v nastavení", "Place hidden, you can bring it back in settings"))
         lastFix?.let {
             reloadIfMoved(it)
             watchCameras(it)
@@ -710,14 +711,14 @@ class WatchService : LifecycleService() {
     private fun restoreHidden() {
         db.restoreHidden()
         loadedAt = null
-        event("Skrytá místa se zase hlásí")
+        event(tr("Skrytá místa se zase hlásí", "Hidden places are reported again"))
     }
 
     private suspend fun update(force: Boolean) = updateLock.withLock {
         val country = getSystemService(TelephonyManager::class.java).networkCountryIso.orEmpty().uppercase()
-        WatchState.flow.update { it.copy(legalWarning = LEGAL_WARNINGS[country]) }
+        WatchState.flow.update { it.copy(legalWarning = legalWarning(country)) }
         if (getSystemService(ConnectivityManager::class.java).activeNetwork == null) {
-            if (force) withContext(Dispatchers.IO) { event("Databáze nelze aktualizovat, chybí internet") }
+            if (force) withContext(Dispatchers.IO) { event(tr("Databáze nelze aktualizovat, chybí internet", "The databases cannot be updated, no internet")) }
             return@withLock
         }
         WatchState.flow.update { it.copy(updating = true) }
@@ -766,12 +767,12 @@ class WatchService : LifecycleService() {
         val state = WatchState.flow.value
         val next = state.ahead.firstOrNull()
         return when {
-            state.gpsOff -> "Poloha je v telefonu vypnutá, radary nehlídám"
-            state.mode != Mode.DRIVING -> "Čekám na jízdu"
-            state.fix == null -> "Hledám GPS"
+            state.gpsOff -> tr("Poloha je v telefonu vypnutá, radary nehlídám", "Location is off in the phone, not watching cameras")
+            state.mode != Mode.DRIVING -> tr("Čekám na jízdu", "Waiting for a ride")
+            state.fix == null -> tr("Hledám GPS", "Searching for GPS")
             // Rounded so that the notification is not redrawn every second.
-            next != null -> "${next.camera.kind.label()} za ${(next.distance / 100).roundToInt() * 100} m"
-            else -> "Jízda, žádný radar před vámi"
+            next != null -> tr("${next.camera.kind.label()} za ${(next.distance / 100).roundToInt() * 100} m", "${next.camera.kind.label()} in ${(next.distance / 100).roundToInt() * 100} m")
+            else -> tr("Jízda, žádný radar před vámi", "Driving, no camera ahead")
         }
     }
 
@@ -784,12 +785,12 @@ class WatchService : LifecycleService() {
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp())
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, "Hlídka tady", serviceAction(5, ACTION_PATROL))
+            .addAction(0, tr("Hlídka tady", "Patrol here"), serviceAction(5, ACTION_PATROL))
             .apply { // Android shows only three.
-                if (WatchState.flow.value.dashcamRecording) addAction(0, "Uložit video", serviceAction(4, ACTION_SAVE_DASHCAM))
-                else addAction(0, "Radar tady", serviceAction(1, ACTION_REPORT))
+                if (WatchState.flow.value.dashcamRecording) addAction(0, tr("Uložit video", "Save video"), serviceAction(4, ACTION_SAVE_DASHCAM))
+                else addAction(0, tr("Radar tady", "Camera here"), serviceAction(1, ACTION_REPORT))
             }
-            .addAction(0, "Vypnout", serviceAction(2, ACTION_STOP))
+            .addAction(0, tr("Vypnout", "Turn off"), serviceAction(2, ACTION_STOP))
             .build()
 
     private fun notifyAlert(text: String, action: NotificationCompat.Action?) {
@@ -849,11 +850,12 @@ class WatchService : LifecycleService() {
         private const val INCIDENT_COOLDOWN_MS = 60_000L
         private const val RADIO_COOLDOWN_MS = 10 * 60_000L
 
-        private val LEGAL_WARNINGS = mapOf(
-            "DE" to "V Německu řidič nesmí za jízdy používat upozornění na radary.",
-            "CH" to "Ve Švýcarsku jsou aplikace varující před radary zakázané.",
-            "FR" to "Ve Francii jsou upozornění na přesnou polohu radarů zakázaná.",
-        )
+        private fun legalWarning(country: String): String? = when (country) {
+            "DE" -> tr("V Německu řidič nesmí za jízdy používat upozornění na radary.", "In Germany drivers must not use speed camera warnings while driving.")
+            "CH" -> tr("Ve Švýcarsku jsou aplikace varující před radary zakázané.", "Apps that warn about speed cameras are banned in Switzerland.")
+            "FR" -> tr("Ve Francii jsou upozornění na přesnou polohu radarů zakázaná.", "In France warnings about the exact position of speed cameras are banned.")
+            else -> null
+        }
 
         fun intent(context: Context, action: String? = null): Intent =
             Intent(context, WatchService::class.java).setAction(action)
@@ -902,18 +904,18 @@ class WatchService : LifecycleService() {
 
 private fun NetworkCapabilities.label(): String? = when {
     !hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> null
-    hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi‑Fi nebo hotspot"
+    hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> tr("Wi‑Fi nebo hotspot", "Wi‑Fi or hotspot")
     hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "Bluetooth"
-    hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobilní data"
-    else -> "připojeno"
+    hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> tr("mobilní data", "mobile data")
+    else -> tr("připojeno", "connected")
 }
 
 fun CameraKind.label(): String = when (this) {
-    CameraKind.SPOT -> "Radar"
-    CameraKind.SIGNAL -> "Kamera na semaforu"
-    CameraKind.SECTION -> "Úsekové měření"
-    CameraKind.VARIABLE -> "Radar s proměnným limitem"
-    CameraKind.ZONE -> "Měřený úsek"
-    CameraKind.REPORTED -> "Nahlášený radar"
-    CameraKind.PATROL -> "Policejní hlídka"
+    CameraKind.SPOT -> tr("Radar", "Speed camera")
+    CameraKind.SIGNAL -> tr("Kamera na semaforu", "Red-light camera")
+    CameraKind.SECTION -> tr("Úsekové měření", "Average-speed section")
+    CameraKind.VARIABLE -> tr("Radar s proměnným limitem", "Camera with a variable limit")
+    CameraKind.ZONE -> tr("Měřený úsek", "Speed check zone")
+    CameraKind.REPORTED -> tr("Nahlášený radar", "Reported camera")
+    CameraKind.PATROL -> tr("Policejní hlídka", "Police patrol")
 }

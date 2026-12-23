@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Radar Watch</string>
-    <string name="screen_reader_label">Radar Watch: hlídky z navigace</string>
-    <string name="screen_reader_description">Čte z obrazovky navigace (Waze, Mapy Google, Mapy.com, Radarbot, Sygic, TomTom AmiGO) varování před hlídkami a radary. Jiné aplikace nevidí, nic neovládá a nic neposílá na internet.</string>
+    <string name="app_name" translatable="false">Radar Watch</string>
+    <string name="screen_reader_label">Radar Watch: patrols from navigation</string>
+    <string name="screen_reader_description">Reads warnings about patrols and speed cameras from the screen of a navigation app (Waze, Google Maps, Mapy.com, Radarbot, Sygic, TomTom AmiGO). It sees no other apps, controls nothing and sends nothing to the internet.</string>
 </resources>

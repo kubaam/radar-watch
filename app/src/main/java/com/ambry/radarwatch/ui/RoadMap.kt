@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -53,9 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.Fix
-import androidx.compose.runtime.produceState
 import com.ambry.radarwatch.core.MapColors
-import com.ambry.radarwatch.core.isSunUp
 import com.ambry.radarwatch.core.MapMotion
 import com.ambry.radarwatch.core.MapView
 import com.ambry.radarwatch.core.RoadCell
@@ -63,20 +62,22 @@ import com.ambry.radarwatch.core.RoadFile
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.bearingDegrees
 import com.ambry.radarwatch.core.distanceMeters
+import com.ambry.radarwatch.core.isSunUp
 import com.ambry.radarwatch.core.metersAheadAt
+import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.Place
 import com.ambry.radarwatch.data.TileStore
 import com.ambry.radarwatch.data.placesOf
 import com.ambry.radarwatch.data.roadsOf
 import com.ambry.radarwatch.service.WatchService
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** [roads] go from motorways to the smallest streets. */
 private class MapPalette(val ground: Color, val roads: List<Color>, val label: Color, val line: Color, val tiles: ColorFilter?)
@@ -205,7 +206,7 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
 
     BoxWithConstraints(
         modifier.background(palette.ground).clipToBounds().transformable(scaling)
-            .semantics { contentDescription = "Mapa: ${cameras.size} radarů v okolí, ${ahead.size} ve směru jízdy" },
+            .semantics { contentDescription = tr("Mapa: ${cameras.size} radarů v okolí, ${ahead.size} ve směru jízdy", "Map: ${cameras.size} cameras around, ${ahead.size} ahead") },
     ) {
         val density = LocalDensity.current
         val width = constraints.maxWidth.toFloat()
@@ -314,7 +315,7 @@ private fun DrawScope.drawScale(measurer: TextMeasurer, car: Offset, metersAhead
     for (meters in step until metersAhead.toInt() step step) {
         val radius = meters * pxPerMeter
         drawCircle(palette.line.copy(alpha = 0.22f), radius, car, style = Stroke(1.dp.toPx()))
-        val text = measurer.measure(if (meters < 1_000) "$meters m" else "${meters / 1000f} km".replace(".0", "").replace('.', ','), TextStyle(palette.line, 12.sp))
+        val text = measurer.measure(if (meters < 1_000) "$meters m" else "${meters / 1000f} km".replace(".0", "").replace(".", tr(",", ".")), TextStyle(palette.line, 12.sp))
         drawText(text, topLeft = Offset(car.x - text.size.width / 2f, car.y - radius - text.size.height))
     }
 }

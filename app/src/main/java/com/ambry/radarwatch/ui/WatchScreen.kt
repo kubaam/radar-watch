@@ -67,6 +67,7 @@ import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
+import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.DashcamPreview
 import com.ambry.radarwatch.service.Mode
 import com.ambry.radarwatch.service.UpdateState
@@ -178,16 +179,16 @@ private fun DriveScreen(
     val ahead = state.ahead.map { it.camera.id }.toSet()
     val safe = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
     val notes: @Composable () -> Unit = {
-        if (link.controller && !link.connected) Note("Dash telefon není v dosahu.")
+        if (link.controller && !link.connected) Note(tr("Dash telefon není v dosahu.", "The dash phone is out of range."))
         state.legalWarning?.let { Note(it) }
         message?.let { Note(it) }
         update.ready?.let { ready ->
-            if (state.mode != Mode.DRIVING) BigButton("Nainstalovat verzi $ready", SignBlue, Modifier.fillMaxWidth(), !update.busy, phone.installUpdate)
+            if (state.mode != Mode.DRIVING) BigButton(tr("Nainstalovat verzi $ready", "Install version $ready"), SignBlue, Modifier.fillMaxWidth(), !update.busy, phone.installUpdate)
         }
-        if (state.gpsOff) BigButton("Zapnout polohu", SignBlue, Modifier.fillMaxWidth(), true, actions.switchLocationOn)
+        if (state.gpsOff) BigButton(tr("Zapnout polohu", "Turn location on"), SignBlue, Modifier.fillMaxWidth(), true, actions.switchLocationOn)
         if (options.watching && !options.backgroundLocation) {
-            Note("Aby hlídání přežilo restart telefonu, povolte polohu „Vždy“.")
-            TextButton(onClick = actions.openAppSettings) { Text("Otevřít nastavení aplikace", color = SignWhite) }
+            Note(tr("Aby hlídání přežilo restart telefonu, povolte polohu „Vždy“.", "Allow location “All the time” so that watching survives a restart."))
+            TextButton(onClick = actions.openAppSettings) { Text(tr("Otevřít nastavení aplikace", "Open app settings"), color = SignWhite) }
         }
     }
 
@@ -237,7 +238,7 @@ private fun DriveScreen(
 @Composable
 private fun ColumnScope.AbsentButton(state: WatchState, actions: Actions) {
     val camera = state.nearby ?: return
-    BigButton("Není tu: ${camera.kind.label()}", Verge, Modifier.align(Alignment.End)) { actions.hide(camera.id) }
+    BigButton(tr("Není tu: ${camera.kind.label()}", "Not there: ${camera.kind.label()}"), Verge, Modifier.align(Alignment.End)) { actions.hide(camera.id) }
 }
 
 @Composable
@@ -256,7 +257,7 @@ private fun DashcamWindow(state: WatchState, show: Boolean) {
     ) {
         if (state.dashcamPreviewUnsupported) {
             Text(
-                "Živý obraz tento telefon neukáže, nahrává se dál",
+                tr("Živý obraz tento telefon neukáže, nahrává se dál", "This phone cannot show the live picture, recording goes on"),
                 Modifier.align(Alignment.Center).padding(8.dp), Muted, 12.sp, lineHeight = 15.sp,
             )
         } else {
@@ -300,14 +301,14 @@ private fun SignBoard(state: WatchState) {
     val next = state.ahead.firstOrNull()
     val average = state.sectionAverageKph?.roundToInt()
     val (big, small) = when {
-        state.mode == Mode.OFF -> "Vypnuto" to "Radary se nehlídají"
-        state.gpsOff -> "Bez polohy" to "Poloha je v telefonu vypnutá, radary nehlídám"
-        state.mode == Mode.PARKED -> "Stojíte" to "Probudím se, až se rozjedete"
-        state.fix == null -> "Hledám GPS" to "Pod širým nebem to trvá do minuty"
+        state.mode == Mode.OFF -> tr("Vypnuto", "Off") to tr("Radary se nehlídají", "Cameras are not watched")
+        state.gpsOff -> tr("Bez polohy", "No location") to tr("Poloha je v telefonu vypnutá, radary nehlídám", "Location is off in the phone, not watching cameras")
+        state.mode == Mode.PARKED -> tr("Stojíte", "Parked") to tr("Probudím se, až se rozjedete", "I wake up when you drive off")
+        state.fix == null -> tr("Hledám GPS", "Searching for GPS") to tr("Pod širým nebem to trvá do minuty", "Takes up to a minute under the open sky")
         average != null -> "Ø $average km/h" to
-            (state.sectionAdviceKph?.let { "Do konce úseku jeďte nejvýš $it" } ?: "Úsekové měření")
+            (state.sectionAdviceKph?.let { tr("Do konce úseku jeďte nejvýš $it", "Drive at most $it until the end") } ?: tr("Úsekové měření", "Average-speed section"))
         next != null -> "${(next.distance / 10).roundToInt() * 10} m" to next.camera.kind.label()
-        else -> "Volno" to "Do 2 km žádný známý radar"
+        else -> tr("Volno", "All clear") to tr("Do 2 km žádný známý radar", "No known camera within 2 km")
     }
     val warning = state.mode == Mode.DRIVING && state.fix != null && (average != null || next != null)
     val color by animateColorAsState(
@@ -342,7 +343,7 @@ private fun Speed(state: WatchState, openSettings: () -> Unit) {
     val color by animateColorAsState(if (limit != null && speed > limit + AlertEngine.TOLERANCE_KPH) AlarmText else SignWhite, label = "speed")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "Rychlost $speed kilometrů v hodině" },
+            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = tr("Rychlost $speed kilometrů v hodině", "Speed $speed kilometres per hour") },
             verticalAlignment = Alignment.Bottom,
         ) {
             Text("$speed", color = color, fontSize = 68.sp, lineHeight = 68.sp, fontWeight = FontWeight.Bold)
@@ -353,7 +354,7 @@ private fun Speed(state: WatchState, openSettings: () -> Unit) {
             Spacer(Modifier.width(12.dp))
         }
         FilledIconButton(openSettings, Modifier.size(56.dp), colors = IconButtonDefaults.filledIconButtonColors(Verge, SignWhite)) {
-            Icon(Icons.Filled.Settings, "Nastavení", Modifier.size(28.dp))
+            Icon(Icons.Filled.Settings, tr("Nastavení", "Settings"), Modifier.size(28.dp))
         }
     }
 }
@@ -361,21 +362,21 @@ private fun Speed(state: WatchState, openSettings: () -> Unit) {
 @Composable
 private fun DriveButtons(options: Options, state: WatchState, actions: Actions, size: Modifier) {
     if (!options.watching) {
-        BigButton("Zapnout hlídání", SignBlue, size.fillMaxWidth(), true, actions.toggleWatching)
+        BigButton(tr("Zapnout hlídání", "Start watching"), SignBlue, size.fillMaxWidth(), true, actions.toggleWatching)
         return
     }
     // An older dash phone would ignore the patrol without a word.
     if (state.hiddenCount != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        BigButton("Hlídka tady", SignBlue, size.weight(1f), state.fix != null, actions.reportPatrol)
-        BigButton("Radar tady", SignRed, size.weight(1f), state.fix != null, actions.report)
+        BigButton(tr("Hlídka tady", "Patrol here"), SignBlue, size.weight(1f), state.fix != null, actions.reportPatrol)
+        BigButton(tr("Radar tady", "Camera here"), SignRed, size.weight(1f), state.fix != null, actions.report)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (state.hiddenCount == null) BigButton("Radar tady", SignRed, size.weight(1f), state.fix != null, actions.report)
+        if (state.hiddenCount == null) BigButton(tr("Radar tady", "Camera here"), SignRed, size.weight(1f), state.fix != null, actions.report)
         if (options.dashcam) {
             val canSave = (state.dashcamRecording || state.dashcamBufferSeconds > 0) && !state.dashcamSaving
-            BigButton(if (state.dashcamSaving) "Ukládám…" else "Uložit video", SignBlue, size.weight(1f), canSave, actions.saveDashcamClip)
+            BigButton(if (state.dashcamSaving) tr("Ukládám…", "Saving…") else tr("Uložit video", "Save video"), SignBlue, size.weight(1f), canSave, actions.saveDashcamClip)
         } else {
-            BigButton("Vypnout", Verge, size.weight(1f), true, actions.toggleWatching)
+            BigButton(tr("Vypnout", "Turn off"), Verge, size.weight(1f), true, actions.toggleWatching)
         }
     }
 }

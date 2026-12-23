@@ -2,6 +2,8 @@ package com.ambry.radarwatch.service
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -16,6 +18,8 @@ import android.util.Log
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.SoundMode
+import com.ambry.radarwatch.core.Texts
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -33,7 +37,8 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
                 CameraKind.SIGNAL -> R.raw.v_signal
                 CameraKind.SECTION -> R.raw.v_section
                 CameraKind.ZONE -> R.raw.v_zone
-                CameraKind.REPORTED, CameraKind.PATROL -> R.raw.v_reported
+                CameraKind.REPORTED -> R.raw.v_reported
+                CameraKind.PATROL -> R.raw.v_patrol
             },
         )
         LIMITS[limitKph]?.let { prompts += it }
@@ -47,6 +52,13 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
     fun release() {
         handler.removeCallbacksAndMessages(null)
         thread.quitSafely()
+    }
+
+    /** The prompts of the chosen language, which may differ from that of the phone: res/raw is Czech, res/raw-en English. */
+    internal fun voices(): Resources {
+        val configuration = Configuration(context.resources.configuration)
+        configuration.setLocale(if (Texts.english) Locale.ENGLISH else Locale("cs"))
+        return context.createConfigurationContext(configuration).resources
     }
 
     /** Prompts queue up, so [distance] is left out when it would no longer be true. */
@@ -66,7 +78,7 @@ class Announcer(private val context: Context, private val volume: () -> Int, pri
             val pcm = leadIn + if (sound == SoundMode.BEEP || calling) {
                 beep(maxOf(beeps, 1))
             } else {
-                beep(beeps) + spoken.map { id -> context.resources.openRawResource(id).use { it.readBytes() } }
+                beep(beeps) + spoken.map { id -> voices().openRawResource(id).use { it.readBytes() } }
                     .fold(ByteArray(0)) { all, part -> all + part }
             }
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)

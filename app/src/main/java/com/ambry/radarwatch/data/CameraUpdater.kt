@@ -4,6 +4,7 @@ import android.content.Context
 import com.ambry.radarwatch.core.GeoBox
 import com.ambry.radarwatch.core.Parsers
 import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.tr
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -46,17 +47,17 @@ class CameraUpdater(context: Context) {
             messages += try {
                 val cameras = load()
                 // An empty answer for a region that had data means a broken source, not a camera-free country.
-                if (cameras.isEmpty() && box == null) throw IOException("prázdná odpověď")
+                if (cameras.isEmpty() && box == null) throw IOException(tr("prázdná odpověď", "empty answer"))
                 if (region == OSM_REGION) db.forgetRegions("osm:")
                 db.replaceRegion(region, cameras, now, Parsers.SOURCE_OSM.takeIf { box != null }, box)
                 failures.remove(region)
-                "$label: ${cameras.size} radarů"
+                tr("$label: ${cameras.size} radarů", "$label: ${cameras.size} cameras")
             } catch (e: IOException) {
                 postpone(region, now)
                 "$label: ${e.message ?: e.javaClass.simpleName}"
             } catch (e: org.json.JSONException) {
                 postpone(region, now)
-                "$label: neplatná data"
+                tr("$label: neplatná data", "$label: invalid data")
             } catch (e: IllegalStateException) {
                 postpone(region, now)
                 "$label: ${e.message}"
@@ -68,7 +69,7 @@ class CameraUpdater(context: Context) {
                 Parsers.mapAtlas(request("https://mapatlas.eu/data/camera-index/$country.geojson"))
             }
         }
-        update(MOST_REGION, "Město Most") { Parsers.most(request(MOST_DATA)) }
+        update(MOST_REGION, tr("Město Most", "City of Most")) { Parsers.most(request(MOST_DATA)) }
         update(OSM_REGION, "OpenStreetMap $HOME_COUNTRY") { Parsers.overpass(request(OSM_EXTRACT)) }
         val extractFresh = now - (db.regionUpdates()[OSM_REGION] ?: 0) <= MAX_AGE_MS
         if (position != null && !(extractFresh && position in HOME_AREA && countries.size == 1)) {
@@ -76,7 +77,7 @@ class CameraUpdater(context: Context) {
             val lat = floor(position.first) + 0.5
             val lon = floor(position.second / 1.5) * 1.5 + 0.75
             val box = GeoBox(lat - 0.6, lon - 0.9, lat + 0.6, lon + 0.9)
-            update("osm:$lat:$lon", "OpenStreetMap v okolí", box) {
+            update("osm:$lat:$lon", tr("OpenStreetMap v okolí", "OpenStreetMap nearby"), box) {
                 val body = "data=" + URLEncoder.encode(Parsers.overpassQuery(box), "UTF-8")
                 Parsers.overpass(request("https://overpass-api.de/api/interpreter", body))
             }

@@ -12,8 +12,11 @@ import com.ambry.radarwatch.core.Backup
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.GeoPoint
 import com.ambry.radarwatch.core.SignText
+import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.Texts
 import com.ambry.radarwatch.data.CameraDb
+import com.ambry.radarwatch.service.Announcer
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -87,6 +90,23 @@ class DeviceTest {
         db.restore(backup)
         assertEquals(listOf(new), db.near(lat, lon, 500.0))
         assertEquals(setOf(old, new), db.backup().reports.toSet())
+    }
+
+    @Test
+    fun speaksTheChosenLanguageOnAnyPhone() {
+        val before = Texts.english
+        val announcer = Announcer(context, volume = { 0 }) { SoundMode.SILENT }
+        fun bytes() = announcer.voices().openRawResource(R.raw.v_radar).use { it.readBytes() }
+        try {
+            Texts.english = true
+            val english = bytes()
+            Texts.english = false
+            assertFalse(english.contentEquals(bytes()))
+            assertTrue("English is ${english.size} bytes", english.size in 40_000..50_000)
+        } finally {
+            Texts.english = before
+            announcer.release()
+        }
     }
 
     /** Draws a sign on a Full HD "road" frame and runs it through the same recogniser as the service. */

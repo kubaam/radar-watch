@@ -1,0 +1,4 @@
+<resources>
+    <string name="screen_reader_label">Radar Watch: hlídky z navigace</string>
+    <string name="screen_reader_description">Čte z obrazovky navigace (Waze, Mapy Google, Mapy.com, Radarbot, Sygic, TomTom AmiGO) varování před hlídkami a radary. Jiné aplikace nevidí, nic neovládá a nic neposílá na internet.</string>
+</resources>

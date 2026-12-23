@@ -32,10 +32,15 @@ import com.ambry.radarwatch.core.REPORTING_APPS
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedingAlarm
+import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.ui.MainActivity
 import com.ambry.radarwatch.ui.readOptions
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -44,10 +49,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.IOException
-import java.util.UUID
-import java.util.concurrent.LinkedBlockingQueue
-import kotlin.concurrent.thread
 
 /** The link between the dash phone and the phone that controls it. */
 data class LinkState(
@@ -91,9 +92,9 @@ class LinkService : Service() {
         super.onCreate()
         settings = Settings(this)
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_LINK, "Propojení telefonů", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_LINK, tr("Propojení telefonů", "Linked phones"), NotificationManager.IMPORTANCE_LOW))
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_NEAR, "Dash telefon v dosahu", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) },
+            NotificationChannel(CHANNEL_NEAR, tr("Dash telefon v dosahu", "Dash phone in range"), NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) },
         )
         mainHandler.postDelayed(checkUpdate, 60_000L)
         // The navigation usually runs in the phone in the hand, but the dash phone is the one that warns.
@@ -151,10 +152,10 @@ class LinkService : Service() {
 
     private fun notification(): Notification {
         val connected = LinkState.flow.value.connected
-        val other = if (settings.controller) "Dash telefon" else "Ovládací telefon"
+        val other = if (settings.controller) tr("Dash telefon", "Dash phone") else tr("Ovládací telefon", "Controlling phone")
         return NotificationCompat.Builder(this, CHANNEL_LINK)
             .setSmallIcon(R.drawable.ic_radar)
-            .setContentTitle(if (connected) "$other je připojený" else "$other není v dosahu")
+            .setContentTitle(if (connected) tr("$other je připojený", "$other is connected") else tr("$other není v dosahu", "$other is out of range"))
             .setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .build()
@@ -181,7 +182,7 @@ class LinkService : Service() {
         announcedNear = near
         val notification = NotificationCompat.Builder(this, CHANNEL_NEAR)
             .setSmallIcon(R.drawable.ic_radar)
-            .setContentTitle(if (near) "Dash telefon je v dosahu" else "Dash telefon je pryč")
+            .setContentTitle(if (near) tr("Dash telefon je v dosahu", "Dash phone is in range") else tr("Dash telefon je pryč", "Dash phone is gone"))
             .setAutoCancel(true)
             .build()
         val manager = getSystemService(NotificationManager::class.java)
@@ -356,18 +357,18 @@ class LinkService : Service() {
                 WatchService.hide(command.getString(VALUE))
                 return
             }
-            "location" -> if (!settings.root || !RootOps.switchLocationOn()) reply = "Polohu zapněte přímo v dash telefonu."
+            "location" -> if (!settings.root || !RootOps.switchLocationOn()) reply = tr("Polohu zapněte přímo v dash telefonu.", "Turn location on directly in the dash phone.")
             "do" -> action = command.getString(VALUE).takeIf { it in ACTIONS }
             else -> Log.w(TAG, "Unknown command $name")
         }
         if (settings.watching && !WatchService.command(this, settings, action)) {
-            reply = "Android nedovolil spustit hlídání z pozadí. Otevřete aplikaci v dash telefonu."
+            reply = tr("Android nedovolil spustit hlídání z pozadí. Otevřete aplikaci v dash telefonu.", "Android refused to start watching from the background. Open the app in the dash phone.")
         }
     }
 
     private fun allowed(permission: String): Boolean {
         val granted = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-        if (!granted) reply = "Poprvé to zapněte přímo v dash telefonu, zeptá se na oprávnění."
+        if (!granted) reply = tr("Poprvé to zapněte přímo v dash telefonu, zeptá se na oprávnění.", "Turn this on in the dash phone the first time, it will ask for a permission.")
         return granted
     }
 

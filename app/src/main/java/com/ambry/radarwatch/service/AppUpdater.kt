@@ -20,12 +20,10 @@ import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.Release
 import com.ambry.radarwatch.core.isNewer
 import com.ambry.radarwatch.core.parseRelease
+import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.ui.MainActivity
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
-import org.json.JSONException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -34,6 +32,9 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONException
 
 /** What the screen shows about updates of the app in this phone. */
 data class UpdateState(
@@ -76,10 +77,10 @@ object AppUpdater {
                 val release = parseRelease(request(LATEST) { it.bufferedReader().readText() })
                 if (release != null && isNewer(release.version, apk?.let(::versionOf) ?: installedVersion(app))) {
                     apk = download(app, release)
-                    log(app, "Aktualizace ${release.version} je stažená")
+                    log(app, tr("Aktualizace ${release.version} je stažená", "Update ${release.version} is downloaded"))
                 }
                 settings.updateCheckedAt = now
-                flow.update { it.copy(message = if (apk == null) "Máte nejnovější verzi" else null) }
+                flow.update { it.copy(message = if (apk == null) tr("Máte nejnovější verzi", "You have the latest version") else null) }
             } catch (e: IOException) {
                 failed(e)
             } catch (e: JSONException) {
@@ -102,7 +103,7 @@ object AppUpdater {
     /** Called once by the new version. */
     fun onUpdated(context: Context) {
         context.getSystemService(NotificationManager::class.java).cancel(ID_UPDATE)
-        log(context, "Aplikace je aktualizovaná na ${installedVersion(context)}")
+        log(context, tr("Aplikace je aktualizovaná na ${installedVersion(context)}", "The app was updated to ${installedVersion(context)}"))
     }
 
     fun installedVersion(context: Context): String =
@@ -128,7 +129,7 @@ object AppUpdater {
     private fun failed(e: Exception) {
         Log.w(TAG, "Update failed", e)
         retryAt = SystemClock.elapsedRealtime() + RETRY_MS
-        flow.update { it.copy(message = "Aktualizaci se nepodařilo stáhnout: ${e.message}") }
+        flow.update { it.copy(message = tr("Aktualizaci se nepodařilo stáhnout: ${e.message}", "The update could not be downloaded: ${e.message}")) }
     }
 
     /** An update restarts the app, so never while someone drives, looks at it or while a video is being saved. */
@@ -168,18 +169,18 @@ object AppUpdater {
                     val count = input.read(buffer)
                     if (count < 0) break
                     total += count
-                    if (total > release.size) throw IOException("soubor je větší, než má být")
+                    if (total > release.size) throw IOException(tr("soubor je větší, než má být", "the file is bigger than it should be"))
                     digest.update(buffer, 0, count)
                     output.write(buffer, 0, count)
                 }
             }
         }
-        if (digest.digest().joinToString("") { "%02x".format(it) } != release.sha256) throw IOException("soubor je poškozený")
+        if (digest.digest().joinToString("") { "%02x".format(it) } != release.sha256) throw IOException(tr("soubor je poškozený", "the file is damaged"))
         // A wrongly labelled release would be downloaded and installed over and over.
         val info = app.packageManager.getPackageArchiveInfo(part.path, 0)
-        if (info == null || info.packageName != app.packageName || info.versionName != release.version) throw IOException("vydání obsahuje jinou verzi")
+        if (info == null || info.packageName != app.packageName || info.versionName != release.version) throw IOException(tr("vydání obsahuje jinou verzi", "the release contains another version"))
         val apk = File(folder(app), "${release.version}.apk")
-        if (!part.renameTo(apk)) throw IOException("soubor nejde uložit")
+        if (!part.renameTo(apk)) throw IOException(tr("soubor nejde uložit", "the file cannot be saved"))
         return apk
     }
 
@@ -239,8 +240,8 @@ object AppUpdater {
             ID_UPDATE,
             NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_radar)
-                .setContentTitle("Aktualizace je připravená")
-                .setContentText("Klepněte a nainstalujte ji v aplikaci")
+                .setContentTitle(tr("Aktualizace je připravená", "An update is ready"))
+                .setContentText(tr("Klepněte a nainstalujte ji v aplikaci", "Tap to install it in the app"))
                 .setAutoCancel(true)
                 .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                 .build(),

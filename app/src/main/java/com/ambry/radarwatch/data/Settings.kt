@@ -5,12 +5,15 @@ import android.content.SharedPreferences
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
+import com.ambry.radarwatch.core.Language
 import com.ambry.radarwatch.core.MapColors
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedingAlarm
+import com.ambry.radarwatch.core.Texts
 import com.ambry.radarwatch.core.Turn
+import java.util.Locale
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -53,6 +56,7 @@ class Settings(context: Context) {
     /** Code of the group that shares patrols, empty without one. */
     var group by text("")
 
+    private var languageName by text("")
     private var turnName by text("")
     private var colorsName by text("")
     private var headingUp by flag(true)
@@ -61,16 +65,19 @@ class Settings(context: Context) {
 
     var display: Display
         get() = Display(
+            Language.entries.find { it.name == languageName } ?: Language.AUTO,
             Turn.entries.find { it.name == turnName } ?: Turn.AUTO,
             MapColors.entries.find { it.name == colorsName } ?: MapColors.DARK,
             headingUp, autoZoom, tiles,
         )
         set(value) {
+            languageName = value.language.name
             turnName = value.turn.name
             colorsName = value.colors.name
             headingUp = value.headingUp
             autoZoom = value.autoZoom
             tiles = value.tiles
+            applyLanguage()
         }
 
     /** Bluetooth address of the linked phone, empty without one. */
@@ -96,6 +103,14 @@ class Settings(context: Context) {
     var updateCheckedAt: Long
         get() = prefs.getLong("updateCheckedAt", 0)
         set(value) = prefs.edit().putLong("updateCheckedAt", value).apply()
+
+    init {
+        applyLanguage()
+    }
+
+    private fun applyLanguage() {
+        Texts.english = display.language.isEnglish(Locale.getDefault().language)
+    }
 
     private fun flag(default: Boolean) = object : ReadWriteProperty<Settings, Boolean> {
         override fun getValue(thisRef: Settings, property: KProperty<*>) = prefs.getBoolean(property.name, default)

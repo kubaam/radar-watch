@@ -35,12 +35,14 @@ import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.GroupCode
+import com.ambry.radarwatch.core.Language
 import com.ambry.radarwatch.core.MapColors
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.core.Turn
+import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.UpdateState
 import com.ambry.radarwatch.service.WatchState
 import java.text.SimpleDateFormat
@@ -67,15 +69,15 @@ internal fun SettingsScreen(
         UpdateCard(link, version, update, phone)
         if (events.isNotEmpty()) EventCard(events)
         Text(
-            "Data: © přispěvatelé OpenStreetMap (ODbL), MapAtlas (CC BY 4.0), město Most. Databáze nejsou úplné, řiďte se značkami.",
+            tr("Data: © přispěvatelé OpenStreetMap (ODbL), MapAtlas (CC BY 4.0), město Most. Databáze nejsou úplné, řiďte se značkami.", "Data: © OpenStreetMap contributors (ODbL), MapAtlas (CC BY 4.0), city of Most. The databases are not complete, follow the road signs."),
             color = Muted, fontSize = 13.sp,
         )
     }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět na mapu", tint = SignWhite) }
-            Text("Nastavení", Modifier.weight(1f).semantics { heading() }, SignWhite, 24.sp, fontWeight = FontWeight.Bold)
-            if (options.watching) TextButton(actions.toggleWatching) { Text("Vypnout hlídání", color = AlarmText) }
+            IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Zpět na mapu", "Back to the map"), tint = SignWhite) }
+            Text(tr("Nastavení", "Settings"), Modifier.weight(1f).semantics { heading() }, SignWhite, 24.sp, fontWeight = FontWeight.Bold)
+            if (options.watching) TextButton(actions.toggleWatching) { Text(tr("Vypnout hlídání", "Stop watching"), color = AlarmText) }
         }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
@@ -96,100 +98,105 @@ internal fun SettingsScreen(
 }
 
 @Composable
-private fun WarningCard(options: Options, actions: Actions) = Card("Varování") {
+private fun WarningCard(options: Options, actions: Actions) = Card(tr("Varování", "Warnings")) {
     Choice(
-        "Zvuk",
+        tr("Zvuk", "Sound"),
         when (options.sound) {
-            SoundMode.VOICE -> "Český hlas a pípnutí, funguje i bez internetu"
-            SoundMode.BEEP -> "Jedno pípnutí je varování, tři znamenají, že jedete moc rychle"
-            SoundMode.SILENT -> "Varuje jen obrazovka a oznámení"
+            SoundMode.VOICE -> tr("Český hlas a pípnutí, funguje i bez internetu", "English voice and a beep, works without internet")
+            SoundMode.BEEP -> tr("Jedno pípnutí je varování, tři znamenají, že jedete moc rychle", "One beep is a warning, three mean that you drive too fast")
+            SoundMode.SILENT -> tr("Varuje jen obrazovka a oznámení", "Only the screen and notifications warn")
         },
-        listOf(SoundMode.VOICE to "Hlas", SoundMode.BEEP to "Jen pípání", SoundMode.SILENT to "Ticho"),
+        listOf(SoundMode.VOICE to tr("Hlas", "Voice"), SoundMode.BEEP to tr("Jen pípání", "Beeps only"), SoundMode.SILENT to tr("Ticho", "Silent")),
         options.sound, actions.setSound,
     )
     if (options.sound != SoundMode.SILENT) {
         Choice(
-            "Hlasitost", "Vůči hlasitosti médií v telefonu",
+            tr("Hlasitost", "Volume"), tr("Vůči hlasitosti médií v telefonu", "Relative to the media volume of the phone"),
             Options.VOLUMES.map { it to "$it %" }, options.volume, actions.setVolume,
         )
         Option(
-            "Ticho při dodržení limitu", "Radar se známým limitem se ozve, jen když jedete rychleji. Na obrazovce je vždy.",
+            tr("Ticho při dodržení limitu", "Silent within the limit"), tr("Radar se známým limitem se ozve, jen když jedete rychleji. Na obrazovce je vždy.", "A camera with a known limit speaks up only when you drive faster. The screen always shows it."),
             options.quietAtLimit, true, actions.setQuietAtLimit,
         )
     }
     Choice(
-        "Varovat před radarem",
-        if (options.warnMeters == 0) "Podle rychlosti: v obci 350 m, na dálnici 900 m" else "Vždy ${options.warnMeters} m předem",
-        AlertEngine.WARN_METERS.map { it to if (it == 0) "Podle rychlosti" else "$it m" },
+        tr("Varovat před radarem", "Warn before a camera"),
+        if (options.warnMeters == 0) tr("Podle rychlosti: v obci 350 m, na dálnici 900 m", "By speed: 350 m in town, 900 m on a motorway") else tr("Vždy ${options.warnMeters} m předem", "Always ${options.warnMeters} m ahead"),
+        AlertEngine.WARN_METERS.map { it to if (it == 0) tr("Podle rychlosti", "By speed") else "$it m" },
         options.warnMeters, actions.setWarnMeters,
     )
     Choice(
-        "Hlásit překročení limitu",
-        if (options.speedingMargin == 0) "Limit silnice ukazuje jen obrazovka, pokud ho mapa zná"
-        else "Ozve se po 5 sekundách nad limitem o víc než ${options.speedingMargin} km/h",
-        SpeedingAlarm.MARGINS.map { it to if (it == 0) "Nikdy" else "+$it km/h" },
+        tr("Hlásit překročení limitu", "Warn about speeding"),
+        if (options.speedingMargin == 0) tr("Limit silnice ukazuje jen obrazovka, pokud ho mapa zná", "Only the screen shows the road limit, when the map knows it")
+        else tr("Ozve se po 5 sekundách nad limitem o víc než ${options.speedingMargin} km/h", "Speaks up after 5 seconds more than ${options.speedingMargin} km/h over the limit"),
+        SpeedingAlarm.MARGINS.map { it to if (it == 0) tr("Nikdy", "Never") else "+$it km/h" },
         options.speedingMargin, actions.setSpeedingMargin,
     )
-    Option("Kamery na semaforech", "Hlídají jízdu na červenou, některé i rychlost", options.warnSignals, true, actions.setWarnSignals)
-    Option("Měřené úseky", "Místa, kde smí stát mobilní radar", options.warnZones, true, actions.setWarnZones)
+    Option(tr("Kamery na semaforech", "Red-light cameras"), tr("Hlídají jízdu na červenou, některé i rychlost", "They watch for running a red light, some also for speed"), options.warnSignals, true, actions.setWarnSignals)
+    Option(tr("Měřené úseky", "Speed check zones"), tr("Místa, kde smí stát mobilní radar", "Places where a mobile radar may stand"), options.warnZones, true, actions.setWarnZones)
 }
 
 @Composable
 private fun LiveCard(options: Options, state: WatchState, sources: LiveSources, link: LinkView, actions: Actions, phone: PhoneActions) =
-    Card("Živé hlídky") {
-        val where = if (link.controller) "Navigace běží v tomto telefonu, varuje dash telefon." else "Navigace musí běžet v tomto telefonu."
-        Option("Z obrazovky Waze a dalších navigací", "Přečte varování, když je navigace vidět. $where", sources.screen, true, phone.setScreenReports)
-        Option("Z oznámení navigací", "Funguje i s navigací na pozadí, pokud oznámení o hlídce posílá.", sources.notifications, true, phone.setAppReports)
+    Card(tr("Živé hlídky", "Live patrols")) {
+        val where = if (link.controller) tr("Navigace běží v tomto telefonu, varuje dash telefon.", "The navigation runs in this phone, the dash phone warns.") else tr("Navigace musí běžet v tomto telefonu.", "The navigation must run in this phone.")
+        Option(tr("Z obrazovky Waze a dalších navigací", "From the screen of Waze and other navigation"), tr("Přečte varování, když je navigace vidět. $where", "Reads warnings while the navigation is visible. $where"), sources.screen, true, phone.setScreenReports)
+        Option(tr("Z oznámení navigací", "From navigation notifications"), tr("Funguje i s navigací na pozadí, pokud oznámení o hlídce posílá.", "Works with the navigation in the background too, if it sends notifications about patrols."), sources.notifications, true, phone.setAppReports)
         if (link.controller && state.hiddenCount == null) return@Card // The dash phone is not connected or too old for groups.
         Column(Modifier.padding(top = 10.dp)) {
             Labeled(
-                "Skupina řidičů",
+                tr("Skupina řidičů", "Driver group"),
                 when {
-                    options.group.isEmpty() -> "Tlačítko „Hlídka tady“ uvidí hned všichni, kdo mají stejný kód. Zprávy jsou šifrované, jdou přes server ntfy.sh."
-                    state.groupOnline -> "Připojeno, hlídky chodí okamžitě"
-                    else -> "Připojí se za jízdy, potřebuje internet"
+                    options.group.isEmpty() -> tr("Tlačítko „Hlídka tady“ uvidí hned všichni, kdo mají stejný kód. Zprávy jsou šifrované, jdou přes server ntfy.sh.", "Everyone with the same code sees your “Patrol here” at once. Messages are encrypted and go through the server ntfy.sh.")
+                    state.groupOnline -> tr("Připojeno, hlídky chodí okamžitě", "Connected, patrols arrive at once")
+                    else -> tr("Připojí se za jízdy, potřebuje internet", "Connects while driving, needs internet")
                 },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (options.group.isEmpty()) {
-                    TextButton({ GroupCode.create().text.let { actions.setGroup(it); phone.shareGroup(it) } }) { Text("Založit", color = SignWhite) }
-                    TextButton(phone.pasteGroup) { Text("Vložit zkopírovaný kód", color = SignWhite) }
+                    TextButton({ GroupCode.create().text.let { actions.setGroup(it); phone.shareGroup(it) } }) { Text(tr("Založit", "Create"), color = SignWhite) }
+                    TextButton(phone.pasteGroup) { Text(tr("Vložit zkopírovaný kód", "Paste a copied code"), color = SignWhite) }
                 } else {
-                    TextButton({ phone.shareGroup(options.group) }) { Text("Poslat kód", color = SignWhite) }
-                    TextButton({ actions.setGroup("") }) { Text("Odejít", color = AlarmText) }
+                    TextButton({ phone.shareGroup(options.group) }) { Text(tr("Poslat kód", "Send the code"), color = SignWhite) }
+                    TextButton({ actions.setGroup("") }) { Text(tr("Odejít", "Leave"), color = AlarmText) }
                 }
             }
         }
     }
 
 @Composable
-private fun DisplayCard(options: Options, display: Display, actions: Actions, phone: PhoneActions) = Card("Obrazovka a mapa") {
+private fun DisplayCard(options: Options, display: Display, actions: Actions, phone: PhoneActions) = Card(tr("Obrazovka a mapa", "Screen and map")) {
     Choice(
-        "Otočení", "Platí jen pro tento telefon",
-        listOf(Turn.AUTO to "Podle telefonu", Turn.PORTRAIT to "Na výšku", Turn.LANDSCAPE to "Na šířku"),
+        "Jazyk / Language", tr("Texty i hlas, jen v tomto telefonu", "Texts and voice, only in this phone"),
+        listOf(Language.AUTO to tr("Podle telefonu", "Automatic"), Language.CZECH to "Čeština", Language.ENGLISH to "English"),
+        display.language,
+    ) { phone.setDisplay(display.copy(language = it)) }
+    Choice(
+        tr("Otočení", "Rotation"), tr("Platí jen pro tento telefon", "Only for this phone"),
+        listOf(Turn.AUTO to tr("Podle telefonu", "Automatic"), Turn.PORTRAIT to tr("Na výšku", "Portrait"), Turn.LANDSCAPE to tr("Na šířku", "Landscape")),
         display.turn,
     ) { phone.setDisplay(display.copy(turn = it)) }
     Choice(
-        "Barvy mapy", "Tmavá v noci neoslňuje",
-        listOf(MapColors.DARK to "Tmavá", MapColors.LIGHT to "Světlá", MapColors.SUN to "Podle slunce", MapColors.SYSTEM to "Podle systému"),
+        tr("Barvy mapy", "Map colours"), tr("Tmavá v noci neoslňuje", "The dark one does not dazzle at night"),
+        listOf(MapColors.DARK to tr("Tmavá", "Dark"), MapColors.LIGHT to tr("Světlá", "Light"), MapColors.SUN to tr("Podle slunce", "By the sun"), MapColors.SYSTEM to tr("Podle systému", "Like the system")),
         display.colors,
     ) { phone.setDisplay(display.copy(colors = it)) }
-    Option("Otáčet mapu po směru jízdy", "Jinak je nahoře vždy sever", display.headingUp) { phone.setDisplay(display.copy(headingUp = it)) }
-    Option("Měřítko podle rychlosti", "V obci 1 km, na dálnici 3 km. Upravíte dvěma prsty.", display.autoZoom) {
+    Option(tr("Otáčet mapu po směru jízdy", "Turn the map with the car"), tr("Jinak je nahoře vždy sever", "Otherwise north is always up"), display.headingUp) { phone.setDisplay(display.copy(headingUp = it)) }
+    Option(tr("Měřítko podle rychlosti", "Scale by speed"), tr("V obci 1 km, na dálnici 3 km. Upravíte dvěma prsty.", "1 km in town, 3 km on a motorway. Adjust it with two fingers."), display.autoZoom) {
         phone.setDisplay(display.copy(autoZoom = it))
     }
     Option(
-        "Podrobný podklad", "Lesy, vodu a budovy stahuje z openstreetmap.org, server tak vidí, kudy jedete. V cizině se použije vždy.",
+        tr("Podrobný podklad", "Detailed background"), tr("Lesy, vodu a budovy stahuje z openstreetmap.org, server tak vidí, kudy jedete. V cizině se použije vždy.", "Downloads forests, water and buildings from openstreetmap.org, so the server sees where you drive. Always used outside Czechia."),
         display.tiles,
     ) { phone.setDisplay(display.copy(tiles = it)) }
     Choice(
-        "Zapnout obrazovku",
+        tr("Zapnout obrazovku", "Turn the screen on"),
         when (options.screen) {
-            ScreenMode.MANUAL -> "Obrazovku zapínáte sami"
-            ScreenMode.ALERT -> "Při varování se rozsvítí a ukáže mapu"
-            ScreenMode.DRIVE -> "Rozsvítí se po rozjezdu a svítí celou jízdu"
+            ScreenMode.MANUAL -> tr("Obrazovku zapínáte sami", "You turn the screen on yourself")
+            ScreenMode.ALERT -> tr("Při varování se rozsvítí a ukáže mapu", "Lights up with a warning and shows the map")
+            ScreenMode.DRIVE -> tr("Rozsvítí se po rozjezdu a svítí celou jízdu", "Lights up when you drive off and stays on for the ride")
         },
-        listOf(ScreenMode.MANUAL to "Ručně", ScreenMode.ALERT to "Při varování", ScreenMode.DRIVE to "Celou jízdu"),
+        listOf(ScreenMode.MANUAL to tr("Ručně", "Manually"), ScreenMode.ALERT to tr("Při varování", "With a warning"), ScreenMode.DRIVE to tr("Celou jízdu", "Whole ride")),
         options.screen, actions.setScreen,
     )
 }
@@ -197,135 +204,140 @@ private fun DisplayCard(options: Options, display: Display, actions: Actions, ph
 @Composable
 private fun DashcamCard(options: Options, state: WatchState, actions: Actions) = Card("Dashcam") {
     Option(
-        "Nahrávat jízdu",
+        tr("Nahrávat jízdu", "Record rides"),
         when {
-            state.dashcamSaving -> "Ukládám video do Filmy/RadarWatch…"
-            state.dashcamRecording -> "Nahrává, v bufferu je ${state.dashcamBufferSeconds} s"
-            else -> "Za jízdy sama nahrává poslední minuty. Při nárazu nebo prudkém brzdění video uloží."
+            state.dashcamSaving -> tr("Ukládám video do Filmy/RadarWatch…", "Saving the video to Movies/RadarWatch…")
+            state.dashcamRecording -> tr("Nahrává, v bufferu je ${state.dashcamBufferSeconds} s", "Recording, ${state.dashcamBufferSeconds} s in the buffer")
+            else -> tr("Za jízdy sama nahrává poslední minuty. Při nárazu nebo prudkém brzdění video uloží.", "Keeps the last minutes of the ride and saves them after an impact or hard braking.")
         },
         options.dashcam, true, actions.setDashcam,
     )
     if (options.dashcam) {
         Choice(
-            "Délka videa", "Kolik posledních minut zůstává v telefonu",
+            tr("Délka videa", "Video length"), tr("Kolik posledních minut zůstává v telefonu", "How many last minutes stay in the phone"),
             DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.map { it to "$it min" }, options.dashcamMinutes, actions.setDashcamMinutes,
         )
-        Option("Nahrávat zvuk", "Mikrofon nahraje i hovor v autě", options.dashcamAudio, true, actions.setDashcamAudio)
-        Option("Malé okno s obrazem", "Za jízdy ukáže živý obraz kamery v rohu", options.dashcamPreview, true, actions.setDashcamPreview)
+        Option(tr("Nahrávat zvuk", "Record sound"), tr("Mikrofon nahraje i hovor v autě", "The microphone records talking in the car too"), options.dashcamAudio, true, actions.setDashcamAudio)
+        Option(tr("Malé okno s obrazem", "Small live window"), tr("Za jízdy ukáže živý obraz kamery v rohu", "Shows the live camera picture in a corner while driving"), options.dashcamPreview, true, actions.setDashcamPreview)
     }
     if (state.dashcamSavedCount > 0) {
-        Text("Uložená videa od zapnutí: ${state.dashcamSavedCount} (Filmy/RadarWatch)", color = Muted, fontSize = 14.sp)
+        Text(tr("Uložená videa od zapnutí: ${state.dashcamSavedCount} (Filmy/RadarWatch)", "Videos saved since the start: ${state.dashcamSavedCount} (Movies/RadarWatch)"), color = Muted, fontSize = 14.sp)
     }
 }
 
 @Composable
-private fun SourcesCard(options: Options, state: WatchState, rootBusy: Boolean, actions: Actions) = Card("Další zdroje varování") {
+private fun SourcesCard(options: Options, state: WatchState, rootBusy: Boolean, actions: Actions) = Card(tr("Další zdroje varování", "More warning sources")) {
     Option(
-        "Číst cedule kamerou",
-        if (state.signCameraOn) "Kamera právě sleduje silnici" else "Telefon v držáku, zadní kamera na silnici. Víc hřeje.",
+        tr("Číst cedule kamerou", "Read signs with the camera"),
+        if (state.signCameraOn) tr("Kamera právě sleduje silnici", "The camera is watching the road") else tr("Telefon v držáku, zadní kamera na silnici. Víc hřeje.", "Phone in a mount, rear camera facing the road. Runs warmer. Czech signs only."),
         options.signs, true, actions.setSigns,
     )
-    Option("Hledat vysílače techniky", "Wi‑Fi a Bluetooth výrobců radarů. Zachytí málokterý.", options.radio, true, actions.setRadio)
+    Option(tr("Hledat vysílače techniky", "Look for equipment transmitters"), tr("Wi‑Fi a Bluetooth výrobců radarů. Zachytí málokterý.", "Wi‑Fi and Bluetooth of camera makers. Catches few."), options.radio, true, actions.setRadio)
     Option(
-        "Využít root", if (rootBusy) "Nastavuji…" else "Hlídací proces oživí aplikaci, hledání Wi‑Fi bez omezení",
+        tr("Využít root", "Use root"), if (rootBusy) tr("Nastavuji…", "Setting up…") else tr("Hlídací proces oživí aplikaci, hledání Wi‑Fi bez omezení", "A watchdog revives the app, Wi‑Fi scans without limits"),
         options.root, !rootBusy, actions.setRoot,
     )
     if (options.root) Option(
-        "Zachytávat veškerou Wi‑Fi", "Spustí se, jen když telefon není na Wi‑Fi ani hotspotu. Vedle ní funguje internet přes Bluetooth.",
+        tr("Zachytávat veškerou Wi‑Fi", "Capture all Wi‑Fi"), tr("Spustí se, jen když telefon není na Wi‑Fi ani hotspotu. Vedle ní funguje internet přes Bluetooth.", "Starts only when the phone is on no Wi‑Fi or hotspot. Internet over Bluetooth works alongside."),
         options.monitor && options.radio, options.radio, actions.setMonitor,
     )
 }
 
 @Composable
-private fun DataCard(options: Options, state: WatchState, link: LinkView, actions: Actions, phone: PhoneActions) = Card("Data a internet") {
+private fun DataCard(options: Options, state: WatchState, link: LinkView, actions: Actions, phone: PhoneActions) = Card(tr("Data a internet", "Data and internet")) {
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Labeled(
             "Internet",
             when {
-                !options.watching -> "Hotspot stačí připojit jednou, pak se telefon připojuje sám"
-                state.internet == null -> "Bez připojení. Radary i mapa Česka fungují dál."
-                else -> "Připojeno: ${state.internet}"
+                !options.watching -> tr("Hotspot stačí připojit jednou, pak se telefon připojuje sám", "Connect the hotspot once, then the phone connects by itself")
+                state.internet == null -> tr("Bez připojení. Radary i mapa Česka fungují dál.", "Not connected. Cameras and the map of Czechia keep working.")
+                else -> tr("Připojeno: ${state.internet}", "Connected: ${state.internet}")
             },
             Modifier.weight(1f),
         )
-        TextButton(actions.openWifi) { Text("Připojit hotspot", color = SignWhite) }
+        TextButton(actions.openWifi) { Text(tr("Připojit hotspot", "Connect hotspot"), color = SignWhite) }
     }
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Labeled(
-            "Databáze radarů",
+            tr("Databáze radarů", "Camera database"),
             when {
-                state.updating -> "Stahuji nová data…"
-                state.cameraCount == 0 -> "Načte se po zapnutí hlídání"
-                else -> "${state.cameraCount} míst, obnovuje se každý týden"
+                state.updating -> tr("Stahuji nová data…", "Downloading new data…")
+                state.cameraCount == 0 -> tr("Načte se po zapnutí hlídání", "Loads when watching starts")
+                else -> tr("${state.cameraCount} míst, obnovuje se každý týden", "${state.cameraCount} places, refreshed every week")
             },
             Modifier.weight(1f),
         )
         val enabled = options.watching && !state.updating
-        TextButton(actions.update, enabled = enabled) { Text("Aktualizovat", color = if (enabled) SignWhite else Muted) }
+        TextButton(actions.update, enabled = enabled) { Text(tr("Aktualizovat", "Update"), color = if (enabled) SignWhite else Muted) }
     }
     val hidden = state.hiddenCount ?: 0
     if (hidden > 0) Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Labeled("Skrytá místa: $hidden", "Označili jste je „Není tu“, proto se nehlásí", Modifier.weight(1f))
-        TextButton(actions.restoreHidden, enabled = options.watching) { Text("Vrátit všechna", color = if (options.watching) SignWhite else Muted) }
+        Labeled(tr("Skrytá místa: $hidden", "Hidden places: $hidden"), tr("Označili jste je „Není tu“, proto se nehlásí", "You marked them “Not there”, so they are not reported"), Modifier.weight(1f))
+        TextButton(actions.restoreHidden, enabled = options.watching) { Text(tr("Vrátit všechna", "Restore all"), color = if (options.watching) SignWhite else Muted) }
     }
     if (!link.controller) Column(Modifier.padding(vertical = 6.dp)) {
-        Labeled("Záloha", "Vlastní radary a skrytá místa. Načtení nic nesmaže, jen přidá.")
+        Labeled(tr("Záloha", "Backup"), tr("Vlastní radary a skrytá místa. Načtení nic nesmaže, jen přidá.", "Your own cameras and hidden places. Loading only adds, it deletes nothing."))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(phone.saveBackup) { Text("Uložit do souboru", color = SignWhite) }
-            TextButton(phone.loadBackup) { Text("Načíst", color = SignWhite) }
+            TextButton(phone.saveBackup) { Text(tr("Uložit do souboru", "Save to a file"), color = SignWhite) }
+            TextButton(phone.loadBackup) { Text(tr("Načíst", "Load"), color = SignWhite) }
         }
     }
 }
 
 @Composable
-private fun LinkCard(link: LinkView, actions: Actions) = Card("Propojení telefonů") {
-    val other = if (link.controller) "Dash telefon" else "Ovládací telefon"
+private fun LinkCard(link: LinkView, actions: Actions) = Card(tr("Propojení telefonů", "Linked phones")) {
+    val other = if (link.controller) tr("Dash telefon", "Dash phone") else tr("Ovládací telefon", "Controlling phone")
     Text(
         when {
-            !link.linked -> "Druhý telefon uvidí mapu a radary a může všechno ovládat. Telefony nejdřív spárujte přes Bluetooth, ostatní je neuvidí."
-            link.connected -> "$other je připojený"
-            else -> "$other není v dosahu, připojí se sám"
+            !link.linked -> tr("Druhý telefon uvidí mapu a radary a může všechno ovládat. Telefony nejdřív spárujte přes Bluetooth, ostatní je neuvidí.", "The other phone sees the map and cameras and can control everything. Pair the phones over Bluetooth first, others will not see them.")
+            link.connected -> tr("$other je připojený", "$other is connected")
+            else -> tr("$other není v dosahu, připojí se sám", "$other is out of range, it will connect by itself")
         },
         Modifier.padding(top = 6.dp), Muted, 14.sp, lineHeight = 18.sp,
     )
     if (link.linked) {
         if (link.controller) Text(
-            "Automatický hotspot: Nastavení, Režimy a rutiny, nová rutina. Když: připojené zařízení Bluetooth, vyberte dash telefon. " +
-                "Pak: Mobilní hotspot zapnout. Po skončení rutiny ho vraťte na vypnuto. Když rutina na Bluetooth nereaguje, " +
-                "použijte místo něj oznámení „Dash telefon je v dosahu“ a „Dash telefon je pryč“.",
+            tr(
+                "Automatický hotspot: Nastavení, Režimy a rutiny, nová rutina. Když: připojené zařízení Bluetooth, vyberte dash telefon. " +
+                    "Pak: Mobilní hotspot zapnout. Po skončení rutiny ho vraťte na vypnuto. Když rutina na Bluetooth nereaguje, " +
+                    "použijte místo něj oznámení „Dash telefon je v dosahu“ a „Dash telefon je pryč“.",
+                "Automatic hotspot: Settings, Modes and Routines, new routine. If: Bluetooth device connected, choose the dash phone. " +
+                    "Then: turn Mobile hotspot on. Reverse it when the routine ends. If the routine does not react to Bluetooth, " +
+                    "use the notifications “Dash phone is in range” and “Dash phone is gone” instead.",
+            ),
             Modifier.padding(top = 6.dp), Muted, 14.sp, lineHeight = 18.sp,
         )
-        TextButton(actions.unlink) { Text("Zrušit propojení", color = SignWhite) }
+        TextButton(actions.unlink) { Text(tr("Zrušit propojení", "Unlink"), color = SignWhite) }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton({ actions.link(false) }) { Text("Tohle je dash telefon", color = SignWhite) }
-            TextButton({ actions.link(true) }) { Text("Tímhle budu ovládat", color = SignWhite) }
+            TextButton({ actions.link(false) }) { Text(tr("Tohle je dash telefon", "This is the dash phone"), color = SignWhite) }
+            TextButton({ actions.link(true) }) { Text(tr("Tímhle budu ovládat", "This one controls"), color = SignWhite) }
         }
     }
 }
 
 @Composable
-private fun UpdateCard(link: LinkView, version: String, update: UpdateState, phone: PhoneActions) = Card("Aplikace") {
+private fun UpdateCard(link: LinkView, version: String, update: UpdateState, phone: PhoneActions) = Card(tr("Aplikace", "App")) {
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        val other = if (link.controller && link.connected) ", dash telefon ${link.version ?: "starší"}" else ""
+        val other = if (link.controller && link.connected) tr(", dash telefon ", ", dash phone ") + (link.version ?: tr("starší", "older")) else ""
         Labeled(
-            "Verze $version$other",
+            tr("Verze $version$other", "Version $version$other"),
             when {
-                update.ready != null -> "Verze ${update.ready} je stažená. Nainstaluje se sama po zaparkování, nebo klepnutím. Nastavení i propojení zůstanou."
-                update.busy -> "Hledám novou verzi…"
-                else -> update.message ?: "Nové verze stahuje sama z GitHubu"
+                update.ready != null -> tr("Verze ${update.ready} je stažená. Nainstaluje se sama po zaparkování, nebo klepnutím. Nastavení i propojení zůstanou.", "Version ${update.ready} is downloaded. It installs itself after parking, or with a tap. Settings and the link stay.")
+                update.busy -> tr("Hledám novou verzi…", "Looking for a new version…")
+                else -> update.message ?: tr("Nové verze stahuje sama z GitHubu", "Downloads new versions from GitHub by itself")
             },
             Modifier.weight(1f),
         )
         TextButton(if (update.ready != null) phone.installUpdate else phone.checkUpdate, enabled = !update.busy) {
-            Text(if (update.ready != null) "Nainstalovat" else "Zkontrolovat", color = if (update.busy) Muted else SignWhite)
+            Text(if (update.ready != null) tr("Nainstalovat", "Install") else tr("Zkontrolovat", "Check"), color = if (update.busy) Muted else SignWhite)
         }
     }
 }
 
 @Composable
-private fun EventCard(events: List<Pair<Long, String>>) = Card("Poslední události") {
-    val time = SimpleDateFormat("d. M. HH:mm", Locale.ROOT)
+private fun EventCard(events: List<Pair<Long, String>>) = Card(tr("Poslední události", "Recent events")) {
+    val time = SimpleDateFormat(tr("d. M. HH:mm", "d MMM HH:mm"), Locale.ENGLISH)
     for ((at, text) in events) Row(Modifier.padding(top = 6.dp)) {
         Text(time.format(Date(at)), Modifier.width(104.dp), Muted, 14.sp)
         Text(text, color = SignWhite, fontSize = 14.sp)
@@ -336,14 +348,14 @@ private fun EventCard(events: List<Pair<Long, String>>) = Card("Poslední událo
 fun PhonePicker(phones: List<Pair<String, String>>, onPick: (String) -> Unit, openBluetooth: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Vyberte druhý telefon") },
+        title = { Text(tr("Vyberte druhý telefon", "Choose the other phone")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (phones.isEmpty()) Text("Žádné zařízení není spárované.")
+                if (phones.isEmpty()) Text(tr("Žádné zařízení není spárované.", "No device is paired."))
                 for ((address, name) in phones) TextButton(onClick = { onPick(address) }) { Text(name) }
             }
         },
-        confirmButton = { TextButton(onClick = openBluetooth) { Text("Spárovat nový") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Zrušit") } },
+        confirmButton = { TextButton(onClick = openBluetooth) { Text(tr("Spárovat nový", "Pair a new one")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Zrušit", "Cancel")) } },
     )
 }
