@@ -1,6 +1,9 @@
 """python tools/test_world_tiles.py"""
 
-from world_tiles import sections_of_ways, split, tile
+import json
+from pathlib import Path
+
+from world_tiles import MIN_SECTION_METERS, meters, sections_of_ways, split, surveyed_sections, tile
 
 
 def node(id_: int, lat: float, lon: float, **tags: str) -> dict:
@@ -53,4 +56,13 @@ found = sections_of_ways([drawn], [way(1, [10, 15], maxspeed="70"), way(2, [15, 
 assert len({e["id"] for e in found if e["type"] == "relation"}) == 2
 assert {e["tags"]["maxspeed"] for e in found if e["type"] == "relation"} == {"70"}, "the limit of the road"
 assert {e["type"] for e in split([], found)[50, 10]} == {"node", "relation"}
+
+survey = [{"name": "A", "from": [50.1, 14.1], "to": [50.11, 14.1], "limit": 50, "both": True}, {"name": "B", "from": [50.2, 14.1], "to": [50.21, 14.1], "limit": None, "both": False}]
+found = split([], surveyed_sections(survey))[50, 10]
+relations = [e for e in found if e["type"] == "relation"]
+assert [r["tags"].get("maxspeed") for r in relations] == ["50", "50", None]
+assert len({e["id"] for e in found if e["type"] == "node"}) == 6
+for entry in json.loads((Path(__file__).parent / "sections.json").read_text(encoding="utf-8")):
+    start, end = ({"lat": lat, "lon": lon} for lat, lon in (entry["from"], entry["to"]))
+    assert MIN_SECTION_METERS <= meters(start, end) < 15_000, entry["name"]
 print("OK")
