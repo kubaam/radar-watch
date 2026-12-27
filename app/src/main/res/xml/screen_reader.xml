@@ -6,4 +6,4 @@
     android:canRetrieveWindowContent="true"
     android:description="@string/screen_reader_description"
     android:notificationTimeout="100"
-    android:packageNames="com.waze,com.google.android.apps.maps,cz.seznam.mapy,com.vialsoft.radarbot_free,com.sygic.aura,com.tomtom.speedcams.android.map" />
+    android:packageNames="com.waze,com.google.android.apps.maps,cz.seznam.mapy,com.vialsoft.radarbot_free,com.sygic.aura,com.tomtom.speedcams.android.map,de.blitzer,nl.flitsmeister,pl.neptis.yanosik.mobi.android,com.coyotesystems.android,com.here.app.maps,com.huawei.maps.app,ru.yandex.yandexnavi,ru.yandex.yandexmaps,com.mybedy.antiradar,com.smartdriver.antiradar,com.skt.tmap.ku,com.locnall.KimGiSa,com.mmi.maps" />

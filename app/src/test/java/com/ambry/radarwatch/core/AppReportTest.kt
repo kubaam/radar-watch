@@ -49,4 +49,25 @@ class AppReportTest {
         for (text in listOf("Policie, 400 m", "Police reported ahead", "Policejní hlídka", "hlídka")) assertTrue(text, isPolice(text))
         for (text in listOf("Radar 500 m", "Speed camera ahead", "Měření rychlosti")) assertFalse(text, isPolice(text))
     }
+
+    @Test
+    fun `reports are understood abroad`() {
+        for (text in listOf("Polizei in 400 m", "Policja za 400 m", "Policía a 400 m", "Полиция 400 м", "Polis 400 m", "Rendőrség 400 m")) {
+            assertTrue(text, isEnforcementReport(text) && isPolice(text))
+            assertEquals(text, 400.0, reportMeters(text)!!, 0.1)
+        }
+        for (text in listOf("Blitzer 300 m", "Fotoradar 300 m", "Autovelox 300 m", "Flitser 300 m")) {
+            assertTrue(text, isEnforcementReport(text))
+            assertFalse(text, isPolice(text))
+        }
+        for (text in listOf("Policy update", "Metropolis 400 m", "Tutorial")) assertFalse(text, isEnforcementReport(text))
+    }
+
+    @Test
+    fun `distances come in miles and feet too`() {
+        assertEquals(804.7, reportMeters("Police reported 0.5 mi ahead")!!, 0.1)
+        assertEquals(152.4, reportMeters("Speed camera in 500 ft")!!, 0.1)
+        assertEquals(1_609.3, reportMeters("Police, 1 mile")!!, 0.1)
+        assertNull("minutes are not a distance", reportMeters("Police 5 min"))
+    }
 }

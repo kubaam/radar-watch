@@ -8,24 +8,53 @@ val REPORTING_APPS = mapOf(
     "com.vialsoft.radarbot_free" to "Radarbot",
     "com.sygic.aura" to "Sygic",
     "com.tomtom.speedcams.android.map" to "TomTom AmiGO",
+    "de.blitzer" to "Blitzer.de",
+    "nl.flitsmeister" to "Flitsmeister",
+    "pl.neptis.yanosik.mobi.android" to "Yanosik",
+    "com.coyotesystems.android" to "Coyote",
+    "com.here.app.maps" to "HERE WeGo",
+    "com.huawei.maps.app" to "Petal Maps",
+    "ru.yandex.yandexnavi" to "Yandex Navigator",
+    "ru.yandex.yandexmaps" to "Yandex Maps",
+    "com.mybedy.antiradar" to "ContraCam",
+    "com.smartdriver.antiradar" to "Antiradar",
+    "com.skt.tmap.ku" to "TMAP",
+    "com.locnall.KimGiSa" to "KakaoNavi",
+    "com.mmi.maps" to "Mappls",
 )
 
-private val ENFORCEMENT = Regex(
-    """\b(polici[eií]|policejní|hlídk[ayu]|radar(y|u|em|ů)?|měření rychlosti|měří rychlost|police|speed (trap|camera|check)s?)\b""",
+// Czech, Slovak, English, German, Polish, French, Spanish, Portuguese, Italian, Dutch, Hungarian, Turkish, Russian, Ukrainian and Korean.
+private const val POLICE = "polici[eiíaąję]*|policejní|policajn\\p{L}*|hlídk[ayu]|police|polizei|polizia|carabinieri|policj\\p{L}*|policía|polícia|" +
+    "politie|rendőr\\p{L}*|polis|jandarma|gendarm\\p{L}*|полици\\p{L}*|поліці\\p{L}*|дпс|경찰"
+private const val CAMERA = "radar(?:y|u|em|ů|s|e|es|en|ów)?|měření rychlosti|měří rychlost|meranie rýchlosti|speed (?:trap|camera|check)s?|mobile camera|" +
+    "blitzer|geschwindigkeitskontrolle|fotoradar\\p{L}*|kontrola prędkości|contrôle de vitesse|autovelox|controle de velocidade|" +
+    "control de velocidad|flitser|snelheidscontrole|traffipax|камер\\p{L}* скорости|радар\\p{L}*|단속"
+
+private val POLICE_WORD = word(POLICE)
+private val ENFORCEMENT = word("$POLICE|$CAMERA")
+
+private val DISTANCE = Regex(
+    """(?<![\d.,])(\d+(?:[.,]\d+)?)\s?(km|mi|miles?|ft|feet|yd|yards?|m|metrů|metrov|meters?|metres?|mètres|metros|metri|км|м)(?!\p{L})(?!\s?/)""",
     RegexOption.IGNORE_CASE,
 )
 
-private val DISTANCE = Regex("""\b(\d+(?:[.,]\d+)?)\s?(m|km|metrů)\b(?!\s?/)""", RegexOption.IGNORE_CASE)
+private fun word(words: String) = Regex("(?<!\\p{L})(?:$words)(?!\\p{L})", RegexOption.IGNORE_CASE)
 
 /** Whether a notification of a navigation app warns about a patrol or a speed check. */
 fun isEnforcementReport(text: String): Boolean = ENFORCEMENT.containsMatchIn(text)
 
 /** Navigation apps report cameras as well as patrols, and the two sound different. */
-fun isPolice(text: String): Boolean = Regex("polic|hlídk", RegexOption.IGNORE_CASE).containsMatchIn(text)
+fun isPolice(text: String): Boolean = POLICE_WORD.containsMatchIn(text)
 
 /** How far ahead the report says it is. */
 fun reportMeters(text: String): Double? = DISTANCE.find(text)?.let { match ->
-    match.groupValues[1].replace(',', '.').toDouble() * if (match.groupValues[2].equals("km", ignoreCase = true)) 1_000 else 1
+    match.groupValues[1].replace(',', '.').toDouble() * when (match.groupValues[2].lowercase()) {
+        "km", "км" -> 1_000.0
+        "mi", "mile", "miles" -> Units.METERS_PER_MILE
+        "ft", "feet" -> 0.3048
+        "yd", "yard", "yards" -> 0.9144
+        else -> 1.0
+    }
 }
 
 /** Lets every report through once, although the navigation repeats it with a distance that shrinks every second. */

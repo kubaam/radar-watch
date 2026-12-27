@@ -2,7 +2,6 @@ package com.ambry.radarwatch.core
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 data class GeoBox(val south: Double, val west: Double, val north: Double, val east: Double) {
     operator fun contains(point: Pair<Double, Double>): Boolean =
@@ -17,10 +16,13 @@ object Parsers {
     /**
      * MapAtlas Camera Index GeoJSON, one file per country. Checked against OpenStreetMap relations,
      * `facingDeg` points along the measured traffic only about half the time and against it otherwise,
-     * so it is used as the axis of the road.
+     * so it is used as the axis of the road. In countries with miles `limitKph` in fact holds miles per hour, and
+     * traffic lights without a limit carry 140 everywhere.
      */
-    fun mapAtlas(json: String): List<SpeedCamera> =
-        JSONObject(json).getJSONArray("features").objects().mapNotNull { feature ->
+    fun mapAtlas(json: String): List<SpeedCamera> {
+        val root = JSONObject(json)
+        val miles = Units.usesMiles(root.optString("region"))
+        return root.getJSONArray("features").objects().mapNotNull { feature ->
             val position = feature.getJSONObject("geometry").getJSONArray("coordinates")
             val properties = feature.getJSONObject("properties")
             camera(
@@ -33,11 +35,14 @@ object Parsers {
                     else -> CameraKind.SPOT
                 },
                 at = GeoPoint(position.getDouble(1), position.getDouble(0)),
-                limitKph = properties.intOrNull("limitKph") ?: properties.intOrNull("limitMaxKph"),
+                limitKph = (properties.intOrNull("limitKph") ?: properties.intOrNull("limitMaxKph"))
+                    ?.takeUnless { it == NO_LIMIT && properties.optString("class") == "signal" }
+                    ?.let { if (miles) (it * Units.KPH_PER_MPH).toInt() else it },
                 travelDeg = properties.intOrNull("facingDeg"),
                 eitherWay = true,
             )
         }
+    }
 
     /**
      * GeoJSON of the city of Most. The city moves its radars between these places, so the ones out
@@ -121,13 +126,6 @@ object Parsers {
         }
     }
 
-    fun overpassQuery(area: GeoBox): String {
-        val box = listOf(area.south, area.west, area.north, area.east)
-            .joinToString(",") { String.format(Locale.ROOT, "%.4f", it) }
-        return "[out:json][timeout:60][bbox:$box];" +
-            "(node[highway=speed_camera];relation[type=enforcement];)->.a;(.a;node(r.a););out body;"
-    }
-
     private fun camera(
         source: String, ref: String, kind: CameraKind, at: GeoPoint, limitKph: Int?, travelDeg: Int?,
         eitherWay: Boolean = false, end: GeoPoint? = null,
@@ -151,7 +149,7 @@ object Parsers {
     }
 
     private fun speed(value: String): Int? =
-        if (value.endsWith("mph")) value.removeSuffix("mph").trim().toDoubleOrNull()?.times(1.609)?.toInt()
+        if (value.endsWith("mph")) value.removeSuffix("mph").trim().toDoubleOrNull()?.times(Units.KPH_PER_MPH)?.toInt()
         else value.trim().toIntOrNull()
 
     private fun direction(value: String): Int? =
@@ -164,6 +162,7 @@ object Parsers {
 
     private fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }
 
+    private const val NO_LIMIT = 140
     private val SPEED_ENFORCEMENT = setOf("maxspeed", "average_speed", "traffic_signals")
     private val COMPASS = listOf(
         "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",

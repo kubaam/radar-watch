@@ -67,6 +67,7 @@ import com.ambry.radarwatch.core.bearingDegrees
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.isSunUp
 import com.ambry.radarwatch.core.metersAheadAt
+import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.Place
 import com.ambry.radarwatch.data.TileStore
@@ -363,7 +364,7 @@ private fun DrawScope.drawScale(measurer: TextMeasurer, car: Offset, metersAhead
     for (meters in step until metersAhead.toInt() step step) {
         val radius = meters * pxPerMeter
         drawCircle(palette.line.copy(alpha = 0.22f), radius, car, style = Stroke(1.dp.toPx()))
-        val text = measurer.measure(if (meters < 1_000) "$meters m" else "${meters / 1000f} km".replace(".0", "").replace(".", tr(",", ".")), TextStyle(palette.line, 12.sp))
+        val text = measurer.measure(if (Units.imperial || meters < 1_000) Units.distance(meters.toDouble()) else "${meters / 1000f} km".replace(".0", "").replace(".", tr(",", ".")), TextStyle(palette.line, 12.sp))
         drawText(text, topLeft = Offset(car.x - text.size.width / 2f, car.y - radius - text.size.height))
     }
 }
@@ -387,5 +388,5 @@ private fun DrawScope.drawCamera(measurer: TextMeasurer, camera: SpeedCamera, at
     val radius = (if (ahead) 19.dp else if (live) 15.dp else 11.dp).toPx() * scale
     if (ahead) drawCircle((if (camera.kind == CameraKind.PATROL) SignBlue else SignRed).copy(alpha = 0.3f), radius * 1.7f, at)
     val limit = camera.limitKph
-    if (ahead && limit != null) drawLimit(measurer, camera.kind, limit, at, radius) else drawKind(camera.kind, at, radius)
+    if (ahead && limit != null) drawLimit(measurer, camera.kind, Units.speed(limit), at, radius) else drawKind(camera.kind, at, radius)
 }

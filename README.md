@@ -25,10 +25,10 @@ No account, no ads, no Google services. Camera warnings work offline.
 - **Live patrols for your group.** One tap warns everyone with the same code within seconds, end-to-end encrypted over [ntfy.sh](https://ntfy.sh).
 - **Traffic from your group.** Report an accident, hazard, jam, road works or a closed road in two taps. Only those who go the same way are warned.
 - **Dashcam.** Keeps the last minutes and saves them after an impact or hard braking.
-- **Private.** Cameras, limits and the map of Czechia are stored in the phone, nothing is fetched on the way unless you turn on the detailed background.
+- **Private.** Cameras, limits and the map of Czechia are stored in the phone, on the way the app fetches only camera files of 5° squares and of the country you are in, unless you turn on the detailed background.
 - **Two phones.** An old phone in the car does the work, yours controls it over its hotspot.
 
-Texts and voice are in English or Czech, by the language of the phone or your choice. The road map and speed limits cover Czechia; camera data is downloaded for other countries as well.
+Texts and voice are in English or Czech, by the language of the phone or your choice. The road map and speed limits cover Czechia; camera data covers the whole world and is downloaded for the area around you. Where road signs use miles, so does the app.
 
 <img src="docs/screens.webp" alt="A camera ahead, a live patrol and the settings">
 
@@ -52,9 +52,9 @@ Then allow location all the time and tap “Start watching”. Both files share 
 | GPS + database | Fixed cameras, red-light cameras, average-speed sections, stretches reserved for mobile radars | Main source, as good as the data |
 | Own reports | Places saved with “Camera here” | Stored in the phone |
 | Driver group (optional) | Patrols and cameras just reported by somebody with the same code, valid for an hour | As good as the members |
-| Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic and TomTom AmiGO, read from notifications or from the screen (full APK only) | Not verified with the real apps |
+| Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic, TomTom AmiGO, Yanosik, Flitsmeister, Blitzer.de, Coyote, Yandex and others, in fifteen languages, read from notifications or from the screen (full APK only) | Not verified with the real apps |
 | Rear camera (optional) | Czech speed check signs, read on the device | Extra, needs a phone mount |
-| Wi‑Fi and Bluetooth | Transmitters of Jenoptik, Camea, Vitronic, Gatsometer, Sensys, Axon and others by MAC address | Catches few |
+| Wi‑Fi and Bluetooth | Transmitters of Jenoptik, Camea, Vitronic, Gatsometer, Sensys, Axon and others by MAC address and signal strength | Catches few |
 
 No phone can detect the radar beam (24 and 34 GHz) or a laser; it has no receiver for them. The app does not download data from Waze or Blitzer.de: the first refuses it and the terms of the second forbid it.
 
@@ -87,6 +87,7 @@ The numbers cover only places **in the database**, and that is not complete: of 
 |---|---|
 | [OpenStreetMap](https://www.openstreetmap.org/copyright), extract by [Geofabrik](https://download.geofabrik.de/) | ODbL |
 | [MapAtlas Camera Index](https://mapatlas.eu/camera-index) | CC BY 4.0 |
+| [Natural Earth](https://www.naturalearthdata.com/) | Public domain |
 | [City of Most](https://opendata.mesto-most.cz/) | CC0 |
 
 Know a camera that is missing? Add it to OpenStreetMap as `highway=speed_camera`. Bugs and ideas belong to [Issues](https://github.com/kubaam/radar-watch/issues).

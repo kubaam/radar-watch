@@ -20,6 +20,7 @@ import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.Texts
 import com.ambry.radarwatch.core.Tone
+import com.ambry.radarwatch.core.Units
 import java.util.Locale
 import kotlin.math.abs
 
@@ -48,9 +49,10 @@ class Announcer(
                 CameraKind.ACCIDENT, CameraKind.HAZARD, CameraKind.JAM, CameraKind.WORKS, CameraKind.CLOSED -> null
             },
         ).toMutableList()
-        LIMITS[limitKph]?.let { prompts += it }
+        LIMITS[limitKph?.let { Units.speed(it) }]?.let { prompts += it }
         if (speeding) prompts += R.raw.v_slow_down
-        val distance = DISTANCES.minBy { abs(it.first - distanceMeters) }.second
+        // The recorded distances are in metres.
+        val distance = if (Units.imperial) null else DISTANCES.minBy { abs(it.first - distanceMeters) }.second
         play(prompts, if (speeding) listOf(Tone.of(kind), Tone.SPEEDING) else listOf(Tone.of(kind)), distance)
     }
 

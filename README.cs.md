@@ -48,8 +48,8 @@ Chybí v databázi radar, který znáte? Doplňte ho do [OpenStreetMap](https://
 | Vlastní hlášení | Místa uložená tlačítkem „Radar tady“ | Jen v tomto telefonu |
 | Kamera (volitelná, výchozí stav vypnuto) | Cedule „Měření rychlosti“, „Úsekové měření“, „Radar“ (čtení textu přímo v telefonu) | Doplněk, telefon musí být v držáku |
 | Skupina řidičů (volitelné) | Hlídky a radary, které právě nahlásil někdo se stejným kódem. Dorazí do několika sekund a platí hodinu | Tak dobrá, jak hlásí členové |
-| Waze a další navigace (volitelné) | Varování před hlídkou přečtené z obrazovky nebo z oznámení aplikací Waze, Mapy Google, Mapy.com, Radarbot, Sygic a TomTom AmiGO, i z druhého telefonu | Neověřeno se skutečnou navigací: záleží, zda varování zpřístupní jako text |
-| Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Camea, Vitronic, Gatsometer, Sensys, Axon a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
+| Waze a další navigace (volitelné) | Varování před hlídkou přečtené z obrazovky nebo z oznámení aplikací Waze, Mapy Google, Mapy.com, Radarbot, Sygic, TomTom AmiGO, Yanosik, Flitsmeister, Blitzer.de, Coyote, Yandex a dalších (seznam je v `AppReport.kt`), v patnácti jazycích, i z druhého telefonu | Neověřeno se skutečnou navigací: záleží, zda varování zpřístupní jako text |
+| Wi‑Fi a Bluetooth | Vysílače výrobců Jenoptik, Camea, Vitronic, Gatsometer, Sensys, Axon a dalších podle MAC adresy. S rootem na čipech Qualcomm umí monitor mód, který slyší i zařízení bez vlastní sítě. Slabý signál se musí ozvat dvakrát, silný znamená techniku hned vedle, a co jede tři minuty s vámi, ztichne | Zachytí málokterý. Čeští výrobci CAMEA a RAMET vlastní prefix v registru IEEE nemají |
 
 **Co telefon neumí:** zachytit samotný radarový paprsek (24 a 34 GHz) ani laser. Žádný telefon na to nemá přijímač. Mobilní hlídku mimo známé místo proto aplikace sama nepozná, může jen převzít hlášení od lidí, viz [Živé hlídky](#živé-hlídky).
 
@@ -88,7 +88,7 @@ Cedule ukazuje stranu silnice a směr měření. Data je neznají vždycky: v te
 
 Když před vámi není radar, ukazuje velká značka limit silnice, po které jedete. Volitelně se ozve „zpomalte“, když jste 5 sekund nad limitem o víc než 5, 10 nebo 20 km/h. Výchozí stav je bez zvuku.
 
-Limity jsou v telefonu (`limits_cz.bin`, 11 MB), poloha se kvůli nim nikam neposílá. Platí jen pro ČR a obnovují se s novou verzí aplikace. Kde limit v OpenStreetMap chybí, značka se neukáže:
+Limity jsou v telefonu (`limits_cz.bin`, 11 MB), poloha se kvůli nim nikam neposílá. Platí jen pro ČR a obnovují se s novou verzí aplikace. V zemích, kde se jezdí v mílích, ukazuje aplikace mph, míle a yardy nebo stopy. Kde limit v OpenStreetMap chybí, značka se neukáže:
 
 | Silnice | Délka se známým limitem |
 |---|---|
@@ -205,8 +205,9 @@ S rootem nahrává hned po startu, i když telefon ještě nikdo neodemkl. Buffe
 
 | Zdroj | Licence | Obnova |
 |---|---|---|
-| [OpenStreetMap](https://www.openstreetmap.org/copyright), výtah z [Geofabrik](https://download.geofabrik.de/) | ODbL | Týdně workflow [data.yml](.github/workflows/data.yml), v zahraničí a při výpadku Overpass API |
-| [MapAtlas Camera Index](https://mapatlas.eu/camera-index) | CC BY 4.0 | Týdně, při cestě do ciziny i soubor dané země. Snímek je z května 2024 |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright), výtah z [Geofabrik](https://download.geofabrik.de/) | ODbL | Kamery celého světa připraví týdně workflow [world.yml](.github/workflows/world.yml) po čtvercích 5° do větve `data`, telefon stahuje jen čtverce kolem sebe |
+| [MapAtlas Camera Index](https://mapatlas.eu/camera-index) | CC BY 4.0 | Týdně soubor země, ve které jste. Snímek je z května 2024. Limity v USA a Británii jsou v něm v mílích, aplikace je převádí |
+| [Natural Earth](https://www.naturalearthdata.com/) | Volné dílo | Hranice zemí v `countries.txt`, zemi tak aplikace pozná i bez SIM karty |
 | [Město Most](https://opendata.mesto-most.cz/) | CC0 | Týdně |
 
 Silnice s limity vyrábí `tools/make_limits.py` a obce `tools/make_places.py` ze stejného výtahu z Geofabriku, platí pro ně ODbL.

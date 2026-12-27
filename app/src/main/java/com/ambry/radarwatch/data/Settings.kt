@@ -12,6 +12,7 @@ import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.core.Texts
+import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.Turn
 import java.util.Locale
 import kotlin.properties.ReadWriteProperty
@@ -39,6 +40,16 @@ class Settings(context: Context) {
         get() = ScreenMode.entries.find { it.name == screenName } ?: ScreenMode.MANUAL
         set(value) {
             screenName = value.name
+        }
+
+    private var countryCode by text("")
+
+    /** Where the car was last, two letters. */
+    var country: String
+        get() = countryCode
+        set(value) {
+            countryCode = value
+            Units.country = value
         }
 
     /** One of [AlertEngine.WARN_METERS]. */
@@ -148,6 +159,7 @@ class Settings(context: Context) {
     }
 
     private fun applyLanguage() {
+        Units.country = country
         Texts.english = display.language.isEnglish(Locale.getDefault().language)
     }
 

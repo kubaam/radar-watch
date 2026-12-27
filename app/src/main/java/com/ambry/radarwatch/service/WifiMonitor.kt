@@ -6,7 +6,7 @@ import java.io.IOException
 import kotlin.concurrent.thread
 
 /** Listens to all Wi-Fi frames in the air through monitor.sh. [start] and [stop] never block. */
-class WifiMonitor(private val onHit: (maker: String, mac: String) -> Unit, private val onUnsupported: () -> Unit) {
+class WifiMonitor(private val onHit: (maker: String, mac: String, rssi: Int?) -> Unit, private val onUnsupported: () -> Unit) {
     @Volatile private var process: Process? = null
     private var wanted = false
 
@@ -17,14 +17,12 @@ class WifiMonitor(private val onHit: (maker: String, mac: String) -> Unit, priva
             val shell = RootOps.openWifiMonitor(RadioSignatures.framePattern) ?: return@thread
             process = shell
             if (!wanted) end(shell)
-            // Frames with reception errors carry random addresses, so one sighting is not enough.
-            val seenOnce = HashSet<String>()
             try {
                 shell.inputStream.bufferedReader().forEachLine { line ->
                     when (line) {
                         "READY" -> Log.i(TAG, "Wi-Fi monitor running")
                         "UNSUPPORTED" -> onUnsupported()
-                        else -> if ("bad-fcs" !in line) RadioSignatures.matchFrame(line)?.let { (maker, mac) -> if (!seenOnce.add(mac)) onHit(maker, mac) }
+                        else -> if ("bad-fcs" !in line) RadioSignatures.matchFrame(line)?.let { (maker, mac) -> onHit(maker, mac, RadioSignatures.frameStrength(line)) }
                     }
                 }
             } catch (e: IOException) {

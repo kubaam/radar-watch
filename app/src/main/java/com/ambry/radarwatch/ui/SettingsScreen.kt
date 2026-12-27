@@ -48,6 +48,7 @@ import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.core.Turn
+import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.UpdateState
 import com.ambry.radarwatch.service.WatchState
@@ -129,14 +130,14 @@ private fun WarningCard(options: Options, actions: Actions) = Card(tr("Varován�
     Choice(
         tr("Varovat před radarem", "Warn before a camera"),
         if (options.warnMeters == 0) tr("Podle rychlosti: v obci 350 m, na dálnici 900 m", "By speed: 350 m in town, 900 m on a motorway") else tr("Vždy ${options.warnMeters} m předem", "Always ${options.warnMeters} m ahead"),
-        AlertEngine.WARN_METERS.map { it to if (it == 0) tr("Podle rychlosti", "By speed") else "$it m" },
+        AlertEngine.WARN_METERS.map { it to if (it == 0) tr("Podle rychlosti", "By speed") else Units.distance(it.toDouble()) },
         options.warnMeters, actions.setWarnMeters,
     )
     Choice(
         tr("Hlásit překročení limitu", "Warn about speeding"),
         if (options.speedingMargin == 0) tr("Limit silnice ukazuje jen obrazovka, pokud ho mapa zná", "Only the screen shows the road limit, when the map knows it")
-        else tr("Ozve se po 5 sekundách nad limitem o víc než ${options.speedingMargin} km/h", "Speaks up after 5 seconds more than ${options.speedingMargin} km/h over the limit"),
-        SpeedingAlarm.MARGINS.map { it to if (it == 0) tr("Nikdy", "Never") else "+$it km/h" },
+        else tr("Ozve se po 5 sekundách nad limitem o víc než ${Units.speed(options.speedingMargin)} ${Units.speed}", "Speaks up after 5 seconds more than ${Units.speed(options.speedingMargin)} ${Units.speed} over the limit"),
+        SpeedingAlarm.MARGINS.map { it to if (it == 0) tr("Nikdy", "Never") else "+${Units.speed(it)} ${Units.speed}" },
         options.speedingMargin, actions.setSpeedingMargin,
     )
     Option(tr("Kamery na semaforech", "Red-light cameras"), tr("Hlídají jízdu na červenou, některé i rychlost", "They watch for running a red light, some also for speed"), options.warnSignals, true, actions.setWarnSignals)

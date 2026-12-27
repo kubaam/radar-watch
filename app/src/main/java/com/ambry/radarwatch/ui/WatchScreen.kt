@@ -92,6 +92,7 @@ import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.isNewer
 import com.ambry.radarwatch.core.isSameDeviceAs
 import com.ambry.radarwatch.core.mostImportant
+import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.DashcamPreview
 import com.ambry.radarwatch.service.Mode
@@ -453,9 +454,9 @@ private fun SignBoard(state: WatchState, details: Boolean, compact: Boolean = fa
         state.gpsOff -> tr("Bez polohy", "No location") to tr("Poloha je v telefonu vypnutá, radary nehlídám", "Location is off in the phone, not watching cameras")
         state.mode == Mode.PARKED -> tr("Stojíte", "Parked") to tr("Probudím se, až se rozjedete", "I wake up when you drive off")
         state.fix == null -> tr("Hledám GPS", "Searching for GPS") to tr("Pod širým nebem to trvá do minuty", "Takes up to a minute under the open sky")
-        next != null -> "${(next.distance / 10).roundToInt() * 10} m" to next.camera.kind.label()
+        next != null -> Units.distance(next.distance) to next.camera.kind.label()
         section -> tr("Měřený úsek", "Measured section") to tr("Radar měří celou cestu do konce úseku", "Speed is measured all the way to its end")
-        else -> tr("Volno", "All clear") to tr("Do 2 km žádný známý radar", "No known camera within 2 km")
+        else -> tr("Volno", "All clear") to Units.distance(2_000.0).replace("2000 m", "2 km").let { tr("Do $it žádný známý radar", "No known camera within $it") }
     }
     val warning = state.mode == Mode.DRIVING && state.fix != null && (section || next != null)
     val color by animateColorAsState(
@@ -508,18 +509,19 @@ private fun CameraAhead.detail(): String = listOfNotNull(
 @Composable
 private fun Speed(state: WatchState, openSettings: () -> Unit, compact: Boolean = false) {
     val limit = currentLimit(state)
-    val speed = state.fix?.speedKph?.roundToInt() ?: 0
-    val color by animateColorAsState(if (limit != null && speed > limit + AlertEngine.TOLERANCE_KPH) AlarmText else SignWhite, label = "speed")
+    val speedKph = state.fix?.speedKph ?: 0.0
+    val speed = Units.speed(speedKph)
+    val color by animateColorAsState(if (limit != null && speedKph.roundToInt() > limit + AlertEngine.TOLERANCE_KPH) AlarmText else SignWhite, label = "speed")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = tr("Rychlost $speed kilometrů v hodině", "Speed $speed kilometres per hour") },
+            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = tr("Rychlost $speed ${Units.speed}", "Speed $speed ${Units.speed}") },
             verticalAlignment = Alignment.Bottom,
         ) {
             Text("$speed", color = color, fontSize = (if (compact) { if (speed > 99) 42 else 50 } else if (speed > 99) 58 else 68).sp, lineHeight = (if (compact) 52 else 68).sp, fontWeight = FontWeight.Bold)
-            Text(" km/h", Modifier.padding(bottom = if (compact) 8.dp else 10.dp), Muted, (if (compact) 13 else 17).sp, maxLines = 1, softWrap = false)
+            Text(" ${Units.speed}", Modifier.padding(bottom = if (compact) 8.dp else 10.dp), Muted, (if (compact) 13 else 17).sp, maxLines = 1, softWrap = false)
         }
         if (limit != null) {
-            LimitSign(limit, if (compact) 50.dp else 72.dp)
+            LimitSign(Units.speed(limit), if (compact) 50.dp else 72.dp)
             Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
         }
         FilledIconButton(openSettings, Modifier.size(if (compact) 48.dp else 56.dp), colors = IconButtonDefaults.filledIconButtonColors(Verge, SignWhite)) {

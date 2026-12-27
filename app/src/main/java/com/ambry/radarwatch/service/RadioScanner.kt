@@ -16,6 +16,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ambry.radarwatch.core.RadioSignatures
@@ -23,7 +24,7 @@ import java.io.IOException
 
 /** Listens for Wi-Fi and Bluetooth LE transmitters of enforcement equipment while driving. */
 @SuppressLint("MissingPermission") // The service starts this only after checking the permissions.
-class RadioScanner(private val context: Context, private val onHit: (maker: String, mac: String) -> Unit) {
+class RadioScanner(private val context: Context, private val onHit: (maker: String, mac: String, rssi: Int?) -> Unit) {
     private val wifi = context.getSystemService(WifiManager::class.java)
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val handler = Handler(Looper.getMainLooper())
@@ -32,7 +33,7 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
 
     private val bleCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            check(result.device.address, result.scanRecord?.deviceName)
+            check(result.device.address, result.scanRecord?.deviceName, result.rssi)
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -43,7 +44,9 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
     private val wifiReceiver = object : BroadcastReceiver() {
         @Suppress("DEPRECATION") // ScanResult.SSID is the only name available below API 33.
         override fun onReceive(context: Context, intent: Intent) {
-            wifi.scanResults.forEach { check(it.BSSID ?: return@forEach, it.SSID) }
+            // The list also holds networks from earlier scans.
+            val freshUs = SystemClock.elapsedRealtime() * 1_000 - FRESH_US
+            wifi.scanResults.filter { it.timestamp >= freshUs }.forEach { check(it.BSSID ?: return@forEach, it.SSID, it.level) }
         }
     }
 
@@ -122,8 +125,8 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         }
     }
 
-    private fun check(mac: String, name: String?) {
-        RadioSignatures.match(mac, name)?.let { onHit(it, mac) }
+    private fun check(mac: String, name: String?, rssi: Int) {
+        RadioSignatures.match(mac, name)?.let { onHit(it, mac, rssi) }
     }
 
     private companion object {
@@ -131,6 +134,7 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         /** Root is not held back by the system; one scan takes about four seconds. */
         const val ROOT_PERIOD_MS = 5_000L
         const val WIFI_PERIOD_MS = 10_000L
+        const val FRESH_US = 8_000_000L
         const val BLE_PERIOD_MS = 5 * 60_000L
     }
 }

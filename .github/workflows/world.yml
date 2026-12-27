@@ -1,0 +1,29 @@
+name: Refresh world camera data
+
+on:
+  schedule:
+    - cron: "41 3 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tools/test_world_tiles.py
+      - name: Download the cameras of the world
+        run: python tools/world_tiles.py data/world
+      - name: Replace the data branch, without its history
+        working-directory: data
+        run: |
+          printf 'Speed cameras of the world in 5 degree tiles.\n\nData © OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright\n' > README.md
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "World camera data"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data

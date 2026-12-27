@@ -21,14 +21,17 @@ object RadioSignatures {
         "0025DF" to "Axon",
         "0023BD" to "Digital Ally",
         "001D96" to "WatchGuard Video",
+        "48468D" to "Zepcam",
+        "50FF990" to "Simicon",
+        "04C3E69" to "Ekin",
     )
 
     /** Cameras that officers wear or have in the car, so where they are, the police are. */
-    private val police = setOf("Axon", "Digital Ally", "WatchGuard Video")
+    private val police = setOf("Axon", "Digital Ally", "WatchGuard Video", "Zepcam")
 
     fun isPolice(maker: String): Boolean = maker in police
 
-    private const val NAMES = "gatso|camea|jenoptik|traffipax|vitronic|poliscan|unicam|ramer ?\\d|redflex|truvelo"
+    private const val NAMES = "gatso|camea|jenoptik|traffipax|vitronic|poliscan|unicam|ramer ?\\d|redflex|truvelo|multanova|leivtec|traffistar|trucam|velocar|simicon"
     private val name = Regex(NAMES, RegexOption.IGNORE_CASE)
     private val mac = Regex("(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", RegexOption.IGNORE_CASE)
     private val network = Regex("(?:Beacon|Probe Response|Probe Request) \\(([^)]*)\\)")
@@ -44,6 +47,11 @@ object RadioSignatures {
         val networkName = network.find(line)?.groupValues?.get(1)
         return match("", networkName)?.let { it to (addresses.firstOrNull() ?: "?") }
     }
+
+    private val strength = Regex("(-\\d{1,3})dBm")
+
+    /** Signal strength in one line of `tcpdump -e` output. */
+    fun frameStrength(line: String): Int? = strength.find(line)?.groupValues?.get(1)?.toInt()
 
     fun match(mac: String, broadcastName: String?): String? {
         val hex = mac.filter { it.isLetterOrDigit() }.uppercase()

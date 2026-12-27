@@ -67,7 +67,14 @@ import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.core.Tone
 import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.TripMeter
+import com.ambry.radarwatch.core.AlertNote
+import com.ambry.radarwatch.core.Countries
+import com.ambry.radarwatch.core.RadioNews
+import com.ambry.radarwatch.core.RadioTracker
+import com.ambry.radarwatch.core.alertNote
+import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.distanceMeters
+import com.ambry.radarwatch.core.legalWarning
 import com.ambry.radarwatch.core.staysLit
 import com.ambry.radarwatch.core.isPolice
 import com.ambry.radarwatch.core.mostImportant
@@ -152,7 +159,8 @@ class WatchService : LifecycleService() {
     private val appReports = ReportFilter()
     private var lastSignAt = -SIGN_COOLDOWN_MS
     private var shownStatus: Any = ""
-    private val radioHits = HashMap<String, Long>()
+    private val transmitters = RadioTracker()
+    private var shownAlert: ShownAlert? = null
     private var lastIncidentAt = -INCIDENT_COOLDOWN_MS
     private var sensingImpacts = false
     private var dashcamProblem: String? = null
@@ -162,6 +170,7 @@ class WatchService : LifecycleService() {
     @Volatile private var cameraTypeGranted = false
     @Volatile private var microphoneTypeGranted = false
     private val updateLock = Mutex()
+    private val countries by lazy { assets.open("countries.txt").bufferedReader().useLines { Countries(it) } }
 
     private val gpsListener = object : LocationListener {
         override fun onLocationChanged(location: Location) = onLocation(location)
@@ -249,9 +258,9 @@ class WatchService : LifecycleService() {
             // The other phone has the car radio, the dash phone always speaks for itself.
             ownSpeaker = { settings.linkAddress.isNotEmpty() },
         ) { settings.sound }
-        radio = RadioScanner(this) { maker, mac -> worker.post { onRadioHit(maker, mac) } }
+        radio = RadioScanner(this) { maker, mac, rssi -> worker.post { onRadioHit(maker, mac, rssi) } }
         monitor = WifiMonitor(
-            onHit = { maker, mac -> worker.post { onRadioHit(maker, mac) } },
+            onHit = { maker, mac, rssi -> worker.post { onRadioHit(maker, mac, rssi) } },
             onUnsupported = { worker.post { settings.monitor = false; event(tr("Čip Wi‑Fi neumí zachytávat veškerý provoz", "The Wi‑Fi chip cannot capture all traffic")) } },
         )
         limits = RoadLimits(roadsOf(this))
@@ -314,7 +323,7 @@ class WatchService : LifecycleService() {
         event("$app: $text")
         if (!placeReport(text)) return // Known from another source, which warns about it.
         if (isPolice(text)) announcer.say(Tone.PATROL, R.raw.v_patrol) else announcer.say(Tone.CAMERA, R.raw.v_reported)
-        notifyAlert("$app: $text", null)
+        notifyAlert(ID_REPORT, "$app: $text", if (isPolice(text)) confirmPatrol() else null)
     }
 
     /**
@@ -555,7 +564,9 @@ class WatchService : LifecycleService() {
             dashcamProblem = problem
             if (problem != null) {
                 event(problem)
-                notifyAlert(problem, null)
+                notifyAlert(ID_PROBLEM, problem, null, lasting = true)
+            } else {
+                getSystemService(NotificationManager::class.java).cancel(ID_PROBLEM)
             }
         }
         val dashcamOn = driving && settings.dashcam && problem == null
@@ -694,13 +705,15 @@ class WatchService : LifecycleService() {
         loaded = db.near(fix.lat, fix.lon, LOAD_METERS)
         devices = oneForEachDevice(loaded)
         loadedAt = fix.lat to fix.lon
+        // A new area may lie in a tile or country that has not been downloaded yet.
+        lifecycleScope.launch { update(force = false) }
     }
 
     private fun alert(alert: CameraAlert) {
         val camera = alert.camera
         if (!camera.kind.isTraffic) trip.onWarning(camera)
-        val meters = (alert.distance / 10).roundToInt() * 10
-        val text = tr("${camera.kind.label()} za $meters m", "${camera.kind.label()} in $meters m") + camera.limitKph?.let { ", limit $it" }.orEmpty()
+        val distance = Units.distance(alert.distance)
+        val text = tr("${camera.kind.label()} za $distance", "${camera.kind.label()} in $distance") + camera.limitKph?.let { ", limit ${Units.speed(it)}" }.orEmpty()
         event(text)
         if (settings.screen != ScreenMode.MANUAL) lightUp()
         val quiet = settings.quietAtLimit && camera.limitKph != null && !alert.speeding
@@ -710,8 +723,34 @@ class WatchService : LifecycleService() {
             this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        notifyAlert(text, NotificationCompat.Action(0, tr("Není tu", "Not there"), hide))
+        shownAlert = ShownAlert(camera, alert.distance, NotificationCompat.Action(0, tr("Není tu", "Not there"), hide))
+        showAlert(alert.distance)
     }
+
+    private class ShownAlert(val camera: SpeedCamera, val startMeters: Double, val hide: NotificationCompat.Action) {
+        var note: AlertNote? = null
+    }
+
+    private fun showAlert(meters: Double) {
+        val shown = shownAlert ?: return
+        val note = alertNote(shown.camera.kind.label(), shown.camera, meters, shown.startMeters, lastFix?.speedKph ?: 0.0)
+        if (note == shown.note) return
+        shown.note = note
+        val builder = alertBuilder(note.title).setContentText(note.text).setProgress(100, note.progress, false).setOnlyAlertOnce(true).addAction(shown.hide)
+        if (note.tooFast) builder.setColor(TOO_FAST_COLOR).setColorized(true)
+        getSystemService(NotificationManager::class.java).notify(ID_ALERT, builder.build())
+    }
+
+    /** Counts down to the camera and takes the notification away once it is passed or the app itself shows it. */
+    private fun followAlert(ahead: List<CameraAhead>) {
+        val shown = shownAlert ?: return
+        val now = ahead.find { it.camera.id == shown.camera.id }
+        if (now != null && !MainActivity.visible) return showAlert(now.distance)
+        shownAlert = null
+        getSystemService(NotificationManager::class.java).cancel(ID_ALERT)
+    }
+
+    private fun confirmPatrol() = NotificationCompat.Action(0, tr("Je tu hlídka", "Patrol is here"), serviceAction(5, ACTION_PATROL))
 
     /** Wakes the screen and brings the map up. The app keeps it on while driving. */
     private fun lightUp() {
@@ -728,13 +767,18 @@ class WatchService : LifecycleService() {
         }
     }
 
-    private fun onRadioHit(maker: String, mac: String) {
-        val now = SystemClock.elapsedRealtime()
-        if (mode != Mode.DRIVING || now - (radioHits[mac] ?: -RADIO_COOLDOWN_MS) < RADIO_COOLDOWN_MS) return
-        radioHits[mac] = now
-        event(tr("Vysílač $maker v dosahu ($mac)", "$maker transmitter in range ($mac)"))
-        announcer.say(if (RadioSignatures.isPolice(maker)) Tone.PATROL else Tone.NOTICE, R.raw.v_radio)
-        notifyAlert(tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range"), null)
+    private fun onRadioHit(maker: String, mac: String, rssi: Int?) {
+        if (mode != Mode.DRIVING) return
+        val news = transmitters.onSighting(mac, rssi, SystemClock.elapsedRealtime()) ?: return
+        val police = RadioSignatures.isPolice(maker)
+        val strength = rssi?.let { " $it dBm" }.orEmpty()
+        event(tr("Vysílač $maker v dosahu ($mac$strength)", "$maker transmitter in range ($mac$strength)"))
+        announcer.say(if (police) Tone.PATROL else Tone.NOTICE, R.raw.v_radio)
+        val text = when (news) {
+            RadioNews.CLOSE -> tr("Technika $maker vysílá hned vedle", "$maker equipment is transmitting right here")
+            RadioNews.FOUND -> tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range")
+        }
+        notifyAlert(ID_RADIO, text, if (police) confirmPatrol() else null)
     }
 
     private fun onSign() {
@@ -743,7 +787,7 @@ class WatchService : LifecycleService() {
         lastSignAt = now
         event(tr("Kamera přečetla ceduli měření rychlosti", "The camera read a speed check sign"))
         announcer.say(Tone.NOTICE, R.raw.v_sign)
-        notifyAlert(tr("Cedule měření rychlosti", "Speed check sign"), null)
+        notifyAlert(ID_SIGN, tr("Cedule měření rychlosti", "Speed check sign"), null)
     }
 
     private fun freshFix(): Fix? {
@@ -828,8 +872,16 @@ class WatchService : LifecycleService() {
         event(tr("Skrytá místa se zase hlásí", "Hidden places are reported again"))
     }
 
+    private fun country(): String {
+        val network = getSystemService(TelephonyManager::class.java).networkCountryIso.orEmpty().uppercase()
+        val known = network.takeIf { it.length == 2 }
+        val found = lastFix?.let { countries.at(it.lat, it.lon, known) } ?: known
+        if (found != null && found != settings.country) settings.country = found
+        return settings.country.ifEmpty { CameraUpdater.HOME_COUNTRY }
+    }
+
     private suspend fun update(force: Boolean) = updateLock.withLock {
-        val country = getSystemService(TelephonyManager::class.java).networkCountryIso.orEmpty().uppercase()
+        val country = withContext(Dispatchers.IO) { country() }
         WatchState.flow.update { it.copy(legalWarning = legalWarning(country)) }
         if (getSystemService(ConnectivityManager::class.java).activeNetwork == null) {
             if (force) withContext(Dispatchers.IO) { event(tr("Databáze nelze aktualizovat, chybí internet", "The databases cannot be updated, no internet")) }
@@ -838,8 +890,7 @@ class WatchService : LifecycleService() {
         WatchState.flow.update { it.copy(updating = true) }
         try {
             withContext(Dispatchers.IO) {
-                val countries = setOf(CameraUpdater.HOME_COUNTRY, country).filter { it.length == 2 }.toSet()
-                val messages = updater.refresh(countries, lastFix?.let { it.lat to it.lon }, force)
+                val messages = updater.refresh(country, lastFix?.let { it.lat to it.lon }, force)
                 messages.forEach(::event)
                 if (messages.isNotEmpty()) worker.post { loadedAt = null }
             }
@@ -869,6 +920,7 @@ class WatchService : LifecycleService() {
                 inSection = section.isInside, sectionLimitKph = section.limitKph, roadLimitKph = roadLimit,
             )
         }
+        followAlert(ahead)
         val status = statusText() to WatchState.flow.value.dashcamRecording
         if (status != shownStatus) {
             shownStatus = status
@@ -884,7 +936,7 @@ class WatchService : LifecycleService() {
             state.mode != Mode.DRIVING -> tr("Čekám na jízdu", "Waiting for a ride")
             state.fix == null -> tr("Hledám GPS", "Searching for GPS")
             // Rounded so that the notification is not redrawn every second.
-            next != null -> tr("${next.camera.kind.label()} za ${(next.distance / 100).roundToInt() * 100} m", "${next.camera.kind.label()} in ${(next.distance / 100).roundToInt() * 100} m")
+            next != null -> Units.distance(next.distance, step = 100).let { tr("${next.camera.kind.label()} za $it", "${next.camera.kind.label()} in $it") }
             else -> tr("Jízda, žádný radar před vámi", "Driving, no camera ahead")
         }
     }
@@ -906,19 +958,24 @@ class WatchService : LifecycleService() {
             .addAction(0, tr("Vypnout", "Turn off"), serviceAction(2, ACTION_STOP))
             .build()
 
-    private fun notifyAlert(text: String, action: NotificationCompat.Action?) {
-        val builder = NotificationCompat.Builder(this, CHANNEL_ALERT)
+    /** Every kind of news has its own place, so that a new one does not wipe out the camera ahead. */
+    private fun notifyAlert(id: Int, text: String, action: NotificationCompat.Action?, lasting: Boolean = false) {
+        val builder = alertBuilder(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        if (lasting) builder.setTimeoutAfter(0)
+        action?.let(builder::addAction)
+        getSystemService(NotificationManager::class.java).notify(id, builder.build())
+    }
+
+    private fun alertBuilder(title: String): NotificationCompat.Builder =
+        NotificationCompat.Builder(this, CHANNEL_ALERT)
             .setSmallIcon(R.drawable.ic_radar)
-            .setContentTitle(text)
+            .setContentTitle(title)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setTimeoutAfter(20_000)
             .setAutoCancel(true)
             .setContentIntent(openApp())
-        action?.let(builder::addAction)
-        getSystemService(NotificationManager::class.java).notify(ID_ALERT, builder.build())
-    }
 
     private fun serviceAction(code: Int, action: String): PendingIntent =
         PendingIntent.getService(this, code, intent(this, action), PendingIntent.FLAG_IMMUTABLE)
@@ -943,6 +1000,11 @@ class WatchService : LifecycleService() {
         private const val CHANNEL_ALERT = "alert"
         private const val ID_STATUS = 1
         private const val ID_ALERT = 2
+        private const val ID_REPORT = 6
+        private const val ID_RADIO = 7
+        private const val ID_SIGN = 8
+        private const val ID_PROBLEM = 9
+        private const val TOO_FAST_COLOR = 0xFFC8102E.toInt()
 
         private const val MOVING_MPS = 3f
         private const val RIDING_MPS = 5.0
@@ -963,14 +1025,6 @@ class WatchService : LifecycleService() {
         const val MAP_METERS = 10_000.0
         private const val INCIDENT_COOLDOWN_MS = 60_000L
         private const val KNOWN_METERS = 200.0
-        private const val RADIO_COOLDOWN_MS = 10 * 60_000L
-
-        private fun legalWarning(country: String): String? = when (country) {
-            "DE" -> tr("V Německu řidič nesmí za jízdy používat upozornění na radary.", "In Germany drivers must not use speed camera warnings while driving.")
-            "CH" -> tr("Ve Švýcarsku jsou aplikace varující před radary zakázané.", "Apps that warn about speed cameras are banned in Switzerland.")
-            "FR" -> tr("Ve Francii jsou upozornění na přesnou polohu radarů zakázaná.", "In France warnings about the exact position of speed cameras are banned.")
-            else -> null
-        }
 
         /** Reports trouble in traffic at the place of the car. */
         fun trafficAction(kind: CameraKind): String = "traffic_${kind.name}"

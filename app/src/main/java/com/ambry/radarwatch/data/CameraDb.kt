@@ -59,19 +59,6 @@ class CameraDb internal constructor(context: Context, name: String = "cameras.db
         }
     }
 
-    /** Drops the regions so that they are downloaded again when needed. */
-    fun forgetRegions(prefix: String) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete("camera", "region LIKE ?", arrayOf("$prefix%"))
-            db.delete("region", "name LIKE ?", arrayOf("$prefix%"))
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-    }
-
     fun addReport(camera: SpeedCamera) = insert(writableDatabase, camera.source, camera)
 
     /** Nothing is deleted: an update cannot bring the camera back, but the user can. */
