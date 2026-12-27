@@ -33,11 +33,12 @@ class RadioTracker {
         }
         val told = track.told
         if (told != null && told >= news) return null
-        track.told = news
         // Many addresses at once are one place, or somebody playing with a transmitter.
-        val recent = lastNews[maker]
+        val source = maker.lowercase().filter { it.isLetter() }.ifEmpty { maker } // "RAMER 10" and "ramer7" are one maker.
+        val recent = lastNews[source]
         if (recent != null && nowMs - recent.second < MAKER_QUIET_MS && recent.first >= news) return null
-        lastNews[maker] = news to nowMs
+        lastNews[source] = news to nowMs
+        track.told = news
         return news
     }
 

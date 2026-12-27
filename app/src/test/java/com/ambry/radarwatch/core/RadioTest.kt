@@ -87,8 +87,16 @@ class RadioTest {
         assertEquals(RadioNews.FOUND, tracker.onSighting("a", -90, 0, checked = true, maker = "Axon"))
         for (i in 1..50) assertNull(tracker.onSighting("fake$i", -90, i * 1_000L, checked = true, maker = "Axon"))
         assertEquals("coming close is news", RadioNews.CLOSE, tracker.onSighting("b", -50, 51_000, checked = true, maker = "Axon"))
-        assertEquals("another maker", RadioNews.FOUND, tracker.onSighting("c", -90, 52_000, checked = true, maker = "Vitronic"))
-        assertEquals("a minute later", RadioNews.FOUND, tracker.onSighting("d", -90, 112_000, checked = true, maker = "Axon"))
+        assertNull("too soon", tracker.onSighting("e", -90, 51_500, checked = true, maker = "Axon"))
+        assertEquals("still in range when the minute is over", RadioNews.FOUND, tracker.onSighting("e", -90, 112_000, checked = true, maker = "Axon"))
+        assertEquals("another maker", RadioNews.FOUND, tracker.onSighting("c", -90, 113_000, checked = true, maker = "Vitronic"))
+        assertEquals("a minute later", RadioNews.FOUND, tracker.onSighting("d", -90, 173_000, checked = true, maker = "Axon"))
+    }
+
+    @Test
+    fun `one maker written in more ways is still one`() {
+        assertEquals(RadioNews.FOUND, tracker.onSighting("a", -90, 0, checked = true, maker = "RAMER 10"))
+        assertNull(tracker.onSighting("b", -90, 5_000, checked = true, maker = "ramer7"))
     }
 
     @Test
