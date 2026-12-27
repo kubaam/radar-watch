@@ -2,7 +2,7 @@ name: Refresh world camera data
 
 on:
   schedule:
-    - cron: "41 3 * * 2"
+    - cron: "41 3 * * *"
   workflow_dispatch:
 
 permissions:
