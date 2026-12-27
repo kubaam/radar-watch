@@ -59,6 +59,11 @@ class CameraDb internal constructor(context: Context, name: String = "cameras.db
         }
     }
 
+    /** The source has nothing newer than what is stored. */
+    fun confirmRegion(region: String, nowMs: Long) {
+        writableDatabase.execSQL("UPDATE region SET updated_ms=? WHERE name=?", arrayOf<Any>(nowMs, region))
+    }
+
     fun addReport(camera: SpeedCamera) = insert(writableDatabase, camera.source, camera)
 
     /** Nothing is deleted: an update cannot bring the camera back, but the user can. */

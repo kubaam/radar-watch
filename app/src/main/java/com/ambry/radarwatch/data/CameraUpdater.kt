@@ -5,6 +5,7 @@ import com.ambry.radarwatch.core.GeoBox
 import com.ambry.radarwatch.core.Parsers
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.tilesAround
+import com.ambry.radarwatch.core.isRefreshDue
 import com.ambry.radarwatch.core.tr
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -16,6 +17,8 @@ import kotlin.random.Random
 class CameraUpdater(context: Context) {
     private val assets = context.applicationContext.assets
     private val db = CameraDb.get(context)
+    /** ETags of the downloads that are in the database. */
+    private val tags = context.createDeviceProtectedStorageContext().getSharedPreferences("downloads", Context.MODE_PRIVATE)
     private val retryAt = ConcurrentHashMap<String, Long>()
     private val failures = ConcurrentHashMap<String, Int>()
 
@@ -32,7 +35,7 @@ class CameraUpdater(context: Context) {
     }
 
     /**
-     * Refreshes whatever is older than a week. Returns messages about what happened, empty when
+     * Asks the sources for news, see [isRefreshDue]. Returns messages about what happened, empty when
      * everything was fresh or is waiting for its retry time.
      */
     fun refresh(country: String, position: Pair<Double, Double>?, force: Boolean = false): List<String> {
@@ -40,14 +43,24 @@ class CameraUpdater(context: Context) {
         val updates = db.regionUpdates()
         val messages = mutableListOf<String>()
 
-        fun update(region: String, label: String, box: GeoBox? = null, load: () -> List<SpeedCamera>) {
-            val due = now - (updates[region] ?: 0) > MAX_AGE_MS
+        fun update(region: String, label: String, box: GeoBox? = null, url: String, parse: (String) -> List<SpeedCamera>) {
+            val updated = updates[region] ?: 0
+            val tag = tags.getString(region, null).takeIf { updated > 0 }
+            val due = isRefreshDue(now - updated, tag)
             if (!force && (!due || now < (retryAt[region] ?: 0))) return
             messages += try {
-                val cameras = load()
+                val answer = request(url, tag)
+                if (answer == null) {
+                    db.confirmRegion(region, now)
+                    failures.remove(region)
+                    if (force) messages += tr("$label: beze změny", "$label: nothing new")
+                    return
+                }
+                val cameras = parse(answer.text)
                 // An empty answer for a region that had data means a broken source, not a camera-free country.
                 if (cameras.isEmpty() && box == null) throw IOException(tr("prázdná odpověď", "empty answer"))
                 db.replaceRegion(region, cameras, now, Parsers.SOURCE_OSM.takeIf { box != null }, box)
+                tags.edit().putString(region, answer.tag).apply()
                 failures.remove(region)
                 tr("$label: ${cameras.size} radarů", "$label: ${cameras.size} cameras")
             } catch (e: IOException) {
@@ -62,13 +75,12 @@ class CameraUpdater(context: Context) {
             }
         }
 
-        update("$MAPATLAS_REGION$country", "MapAtlas $country") {
-            Parsers.mapAtlas(request("https://mapatlas.eu/data/camera-index/$country.geojson"))
-        }
-        if (country == HOME_COUNTRY) update(MOST_REGION, tr("Město Most", "City of Most")) { Parsers.most(request(MOST_DATA)) }
+        // First, because it holds the most, and a source that does not answer holds up the others.
         for (tile in position?.let { (lat, lon) -> tilesAround(lat, lon) }.orEmpty()) {
-            update("osm:tile:${tile.name}", "OpenStreetMap ${tile.name}", tile.box) { Parsers.overpass(request("$WORLD_TILES/${tile.name}.json")) }
+            update("osm:tile:${tile.name}", "OpenStreetMap ${tile.name}", tile.box, "$WORLD_TILES/${tile.name}.json", Parsers::overpass)
         }
+        update("$MAPATLAS_REGION$country", "MapAtlas $country", url = "https://mapatlas.eu/data/camera-index/$country.geojson", parse = Parsers::mapAtlas)
+        if (country == HOME_COUNTRY) update(MOST_REGION, tr("Město Most", "City of Most"), url = MOST_DATA, parse = Parsers::most)
         return messages
     }
 
@@ -78,14 +90,19 @@ class CameraUpdater(context: Context) {
         retryAt[region] = now + delay
     }
 
-    private fun request(url: String): String {
+    private class Answer(val text: String, val tag: String?)
+
+    /** Null when nothing has changed since the download with this [tag]. */
+    private fun request(url: String, tag: String?): Answer? {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 15_000
             connection.readTimeout = 90_000
             connection.setRequestProperty("User-Agent", "RadarWatch/1.0 (Android)")
+            tag?.let { connection.setRequestProperty("If-None-Match", it) }
+            if (connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) return null
             if (connection.responseCode != 200) throw IOException("HTTP ${connection.responseCode}")
-            return connection.inputStream.bufferedReader().use { it.readText() }
+            return Answer(connection.inputStream.bufferedReader().use { it.readText() }, connection.getHeaderField("ETag"))
         } finally {
             connection.disconnect()
         }
@@ -101,9 +118,8 @@ class CameraUpdater(context: Context) {
             "https://opendata.mesto-most.cz/api/download/v1/items/05e82cc6b3c8497b8a8abc5101ac5ce7/geojson?layers=10"
         private const val OSM_REGION = "osm:$HOME_COUNTRY"
 
-        /** Rebuilt weekly by .github/workflows/world.yml from OpenStreetMap; the public servers are often overloaded. */
+        /** Rebuilt daily by .github/workflows/world.yml from OpenStreetMap; the public servers are often overloaded. */
         private const val WORLD_TILES = "https://raw.githubusercontent.com/kubaam/radar-watch/data/world"
-        private const val MAX_AGE_MS = 7 * 24 * 3_600_000L
         private const val BASE_RETRY_MS = 5 * 60_000L
     }
 }

@@ -205,7 +205,7 @@ S rootem nahrává hned po startu, i když telefon ještě nikdo neodemkl. Buffe
 
 | Zdroj | Licence | Obnova |
 |---|---|---|
-| [OpenStreetMap](https://www.openstreetmap.org/copyright), výtah z [Geofabrik](https://download.geofabrik.de/) | ODbL | Kamery celého světa připraví týdně workflow [world.yml](.github/workflows/world.yml) po čtvercích 5° do větve `data`, telefon stahuje jen čtverce kolem sebe |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright), výtah z [Geofabrik](https://download.geofabrik.de/) | ODbL | Kamery celého světa připraví denně workflow [world.yml](.github/workflows/world.yml) po čtvercích 5° do větve `data`, telefon stahuje jen čtverce kolem sebe |
 | [MapAtlas Camera Index](https://mapatlas.eu/camera-index) | CC BY 4.0 | Týdně soubor země, ve které jste. Snímek je z května 2024. Limity v USA a Británii jsou v něm v mílích, aplikace je převádí |
 | [Natural Earth](https://www.naturalearthdata.com/) | Volné dílo | Hranice zemí v `countries.txt`, zemi tak aplikace pozná i bez SIM karty |
 | [Město Most](https://opendata.mesto-most.cz/) | CC0 | Týdně |
