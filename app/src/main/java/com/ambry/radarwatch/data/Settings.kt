@@ -90,6 +90,7 @@ class Settings(context: Context) {
     private var otherCameras by flag(true)
     private var details by flag(true)
     private var fullScreen by flag(false)
+    private var wazeBeside by flag(false)
     private var keepOn by flag(true)
 
     var display: Display
@@ -101,7 +102,7 @@ class Settings(context: Context) {
             panelPercent.coerceIn(Display.PANEL_PERCENT), panelRight, iconPercent.coerceIn(Display.ICON_PERCENT), towns, rings, reportButtons,
             cameraWidth.coerceIn(Display.CAMERA_WIDTH), cameraX.coerceIn(0, 1_000), cameraY.coerceIn(0, 1_000),
             cameraOpacity.coerceIn(Display.CAMERA_OPACITY), roadPercent.coerceIn(Display.ROAD_PERCENT), rangePercent.coerceIn(Display.RANGE_PERCENT),
-            smallRoads, otherCameras, details, fullScreen, keepOn,
+            smallRoads, otherCameras, details, fullScreen, keepOn, wazeBeside,
         )
         set(value) {
             languageName = value.language.name
@@ -127,6 +128,7 @@ class Settings(context: Context) {
             details = value.details
             fullScreen = value.fullScreen
             keepOn = value.keepOn
+            wazeBeside = value.wazeBeside
             applyLanguage()
         }
 

@@ -65,7 +65,7 @@ internal fun SettingsScreen(
 ) {
     val first: @Composable () -> Unit = {
         WarningCard(options, actions)
-        LiveCard(options, state, sources, link, actions, phone)
+        LiveCard(options, display, state, sources, link, actions, phone)
         DisplayCard(options, display, actions, phone)
         LayoutCard(display, phone)
         DashcamCard(options, state, actions)
@@ -146,11 +146,12 @@ private fun WarningCard(options: Options, actions: Actions) = Card(tr("Varován�
 }
 
 @Composable
-private fun LiveCard(options: Options, state: WatchState, sources: LiveSources?, link: LinkView, actions: Actions, phone: PhoneActions) =
+private fun LiveCard(options: Options, display: Display, state: WatchState, sources: LiveSources?, link: LinkView, actions: Actions, phone: PhoneActions) =
     Card(tr("Živé hlídky", "Live patrols")) {
         if (sources != null) {
             val where = if (link.controller) tr("Navigace běží v tomto telefonu, varuje dash telefon.", "The navigation runs in this phone, the dash phone warns.") else tr("Navigace musí běžet v tomto telefonu.", "The navigation must run in this phone.")
             Option(tr("Z obrazovky Waze a dalších navigací", "From the screen of Waze and other navigation"), tr("Přečte varování, když je navigace vidět. $where", "Reads warnings while the navigation is visible. $where"), sources.screen, true, phone.setScreenReports)
+            if (sources.screen) Option(tr("Waze vedle mapy", "Waze beside the map"), tr("Při rozjezdu otevře Waze v druhé půlce obrazovky", "Opens Waze in the other half of the screen when you set off"), display.wazeBeside) { phone.setDisplay(display.copy(wazeBeside = it)) }
             Option(tr("Z oznámení navigací", "From navigation notifications"), tr("Funguje i s navigací na pozadí, pokud oznámení o hlídce posílá.", "Works with the navigation in the background too, if it sends notifications about patrols."), sources.notifications, true, phone.setAppReports)
         }
         if (link.controller && state.hiddenCount == null) return@Card // The dash phone is not connected or too old for groups.

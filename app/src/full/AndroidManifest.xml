@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- What reads other apps. Never move it to src/main: Play Protect would block the standard APK again. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.waze" />
+    </queries>
+
     <application>
         <service
             android:name="com.ambry.radarwatch.service.AppReportListener"

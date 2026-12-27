@@ -3,6 +3,7 @@ package com.ambry.radarwatch.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
+import android.app.KeyguardManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -38,7 +39,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.ambry.radarwatch.core.Backup
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
@@ -50,6 +53,8 @@ import com.ambry.radarwatch.core.Turn
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
+import com.ambry.radarwatch.core.OncePerDrive
+import com.ambry.radarwatch.service.Mode
 import com.ambry.radarwatch.service.AppUpdater
 import com.ambry.radarwatch.service.LinkService
 import com.ambry.radarwatch.service.LinkState
@@ -118,6 +123,7 @@ class MainActivity : ComponentActivity() {
     /** Without them the link works, only the dash phone has to be woken up to the hotspot by hand. */
     private val beaconPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { LinkService.restart(this) }
     private var pendingCameraTarget: CameraTarget? = null
+    private val setOff = OncePerDrive()
 
     private val watchPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
@@ -198,6 +204,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         settings = Settings(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                WatchState.flow.collect { state ->
+                    if (display.wazeBeside && setOff.onState(state.mode == Mode.DRIVING, state.fix?.speedMps ?: 0.0)) openWaze()
+                }
+            }
+        }
         val db = CameraDb.get(this)
         refresh()
         if (savedInstanceState == null) obey(intent)
@@ -436,6 +449,13 @@ class MainActivity : ComponentActivity() {
         if (settings.watching && granted(Manifest.permission.ACCESS_FINE_LOCATION)) WatchService.start(this)
     }
 
+    /** Waze gives its warnings only on the screen, so it has to be seen. */
+    private fun openWaze() {
+        if (isInMultiWindowMode || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        val waze = packageManager.getLaunchIntentForPackage(WAZE) ?: return
+        startActivity(waze.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+    }
+
     override fun onPause() {
         visible = false
         super.onPause()
@@ -587,6 +607,7 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "RadarWatch"
 
         /** Whether the driver can see the map right now. */
+        private const val WAZE = "com.waze"
         @Volatile var visible = false
             private set
     }
