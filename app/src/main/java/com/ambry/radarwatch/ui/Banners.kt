@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ambry.radarwatch.core.Banner
@@ -67,8 +68,8 @@ private fun BannerCard(banner: Banner) {
             val kind = banner.kind
             if (kind != null) KindIcon(kind, 52.dp) else Icon(Icons.Filled.Warning, null, Modifier.size(44.dp), if (banner.urgent) SignWhite else WorkAmber)
             Column(Modifier.weight(1f)) {
-                Text(banner.title, color = SignWhite, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
-                if (banner.text.isNotEmpty()) Text(banner.text, color = SignWhite, fontSize = 16.sp, lineHeight = 21.sp)
+                Text(banner.title, color = SignWhite, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (banner.text.isNotEmpty()) Text(banner.text, color = SignWhite, fontSize = 16.sp, lineHeight = 21.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             banner.limitKph?.let { LimitSign(Units.speed(it), 54.dp) }
         }
