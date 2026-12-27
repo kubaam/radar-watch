@@ -25,6 +25,7 @@ import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -67,6 +68,7 @@ import com.ambry.radarwatch.core.Tone
 import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.TripMeter
 import com.ambry.radarwatch.core.distanceMeters
+import com.ambry.radarwatch.core.staysLit
 import com.ambry.radarwatch.core.isPolice
 import com.ambry.radarwatch.core.mostImportant
 import com.ambry.radarwatch.core.oneForEachDevice
@@ -207,7 +209,15 @@ class WatchService : LifecycleService() {
     /** A charger or a car radio connecting usually means that a ride is about to start. */
     private val carReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            worker.post { if (mode == Mode.PARKED) enterDriving(tr("připojeno napájení nebo Bluetooth", "power or Bluetooth connected")) }
+            worker.post {
+                when {
+                    mode == Mode.OFF -> Unit
+                    intent.action == Intent.ACTION_POWER_DISCONNECTED -> updateScreen()
+                    intent.action == Intent.ACTION_USER_UNLOCKED -> applyDetectors()
+                    mode == Mode.PARKED -> enterDriving(tr("připojeno napájení nebo Bluetooth", "power or Bluetooth connected"))
+                    else -> updateScreen()
+                }
+            }
         }
     }
 
@@ -289,7 +299,11 @@ class WatchService : LifecycleService() {
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
         ContextCompat.registerReceiver(
             this, carReceiver,
-            IntentFilter(Intent.ACTION_POWER_CONNECTED).apply { addAction(BluetoothDevice.ACTION_ACL_CONNECTED) },
+            IntentFilter(Intent.ACTION_POWER_CONNECTED).apply {
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+                addAction(Intent.ACTION_USER_UNLOCKED)
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            },
             ContextCompat.RECEIVER_EXPORTED,
         )
     }
@@ -442,6 +456,8 @@ class WatchService : LifecycleService() {
         event(tr("Hlídání zapnuto", "Watching started"))
         locations.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 5_000, 0f, passiveListener, thread.looper)
         enterDriving("start")
+        // The charger in the car has just turned the phone on.
+        if (settings.screen == ScreenMode.DRIVE && plugged() && SystemClock.elapsedRealtime() < JUST_BOOTED_MS) lightUp()
         worker.postDelayed(tick, TICK_MS)
         worker.postDelayed(bridge, 1_000)
         lifecycleScope.launch { AppReportListener.reports.collect { worker.post { onAppReport(it) } } }
@@ -529,7 +545,7 @@ class WatchService : LifecycleService() {
         engine.warnMeters = settings.warnMeters
         joinGroup(if (mode == Mode.DRIVING) settings.group else "")
         val problem = when {
-            !driving || !settings.dashcam || !unlocked -> null
+            !driving || !settings.dashcam -> null
             !cameraTypeGranted -> tr("Dashcam nenahrává, otevřete aplikaci a povolte kameru", "Dashcam is not recording, open the app and allow the camera")
             hot -> tr("Dashcam nenahrává, telefon se přehřívá", "Dashcam is not recording, the phone is overheating")
             !dashcamStorage.hasSpace() -> tr("Dashcam nenahrává, v telefonu dochází místo", "Dashcam is not recording, the phone is running out of storage")
@@ -542,7 +558,7 @@ class WatchService : LifecycleService() {
                 notifyAlert(problem, null)
             }
         }
-        val dashcamOn = driving && settings.dashcam && unlocked && problem == null
+        val dashcamOn = driving && settings.dashcam && problem == null
         val jobs = CameraJobs(signsOn, dashcamOn, audio = dashcamOn && settings.dashcamAudio && microphoneTypeGranted)
         val dashcamMinutes = settings.dashcamMinutes
         senseImpacts(dashcamOn)
@@ -565,7 +581,20 @@ class WatchService : LifecycleService() {
             if (monitorOn) monitor.start() else monitor.stop()
         }
         WatchState.flow.update { it.copy(signCameraOn = signsOn, internet = network?.label()) }
+        updateScreen()
     }
+
+    private fun updateScreen() {
+        val now = SystemClock.elapsedRealtime()
+        val lit = staysLit(mode == Mode.DRIVING, plugged(), riding, stoodMs = now - lastMovementAt, gpsSilentMs = now - lastFixAt)
+        if (lit == WatchState.flow.value.staysLit) return
+        WatchState.flow.update { it.copy(staysLit = lit) }
+        // Setting off again after the screen went dark.
+        if (lit && riding && settings.screen == ScreenMode.DRIVE) lightUp()
+    }
+
+    private fun plugged(): Boolean =
+        registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0 != 0
 
     /** Connected only while driving; the patrols of the last hour come with the connection. */
     private fun joinGroup(code: String) {
@@ -624,6 +653,7 @@ class WatchService : LifecycleService() {
         if (fix.speedMps >= MOVING_MPS) {
             lastMovementAt = now
             gpsLostSaid = false
+            if (riding && !WatchState.flow.value.staysLit) updateScreen()
         }
         if (!riding && fix.speedMps >= RIDING_MPS) {
             riding = true
@@ -929,6 +959,7 @@ class WatchService : LifecycleService() {
         private const val REPORT_MAX_AGE_MS = 15_000L
         private const val SIGN_COOLDOWN_MS = 60_000L
         private const val SCREEN_MS = 15_000L
+        private const val JUST_BOOTED_MS = 5 * 60_000L
         const val MAP_METERS = 10_000.0
         private const val INCIDENT_COOLDOWN_MS = 60_000L
         private const val KNOWN_METERS = 200.0

@@ -9,6 +9,7 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.UserManager
 import android.provider.MediaStore
 import android.util.Log
 import com.ambry.radarwatch.core.ClipSpan
@@ -24,18 +25,51 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * The rolling buffer on disk and saving it as one clip. Must not be used before the first unlock
- * after a reboot, the storage is encrypted until then.
+ * The rolling buffer on disk and saving it as one clip. The buffer lies in storage that is readable right after a
+ * reboot, so a phone turned on by the car records without being unlocked. The gallery opens only with the first
+ * unlock, clips saved earlier wait for it in [waitingDir].
  */
 class DashcamStorage(private val context: Context) {
-    private val baseDir: File by lazy { context.getExternalFilesDir("dashcam") ?: File(context.filesDir, "dashcam") }
+    private val baseDir = File(context.createDeviceProtectedStorageContext().noBackupFilesDir, "dashcam")
     val bufferDir: File by lazy { File(baseDir, "buffer").apply { mkdirs() } }
-    private val savedDir: File by lazy { File(baseDir, "saved").apply { mkdirs() } }
+    private val waitingDir: File by lazy { File(baseDir, "waiting").apply { mkdirs() } }
+
+    /** For Android versions that keep clips out of the gallery. */
+    private val savedDir: File by lazy {
+        File(context.getExternalFilesDir("dashcam") ?: File(context.filesDir, "dashcam"), "saved").apply { mkdirs() }
+    }
 
     /** Lies on the disk while a clip waits to be saved, so that it gets saved even after a crash. */
     private val pendingMark: File by lazy { File(baseDir, "pending") }
     private val createdMs = System.currentTimeMillis()
     private val track = ArrayDeque<TrackPoint>()
+
+    fun isUnlocked(): Boolean = context.getSystemService(UserManager::class.java).isUserUnlocked
+
+    /** Moves clips saved before the first unlock to where the user looks for them. */
+    fun publishWaiting() {
+        // Versions up to 1.6.0 had the buffer here.
+        context.getExternalFilesDir("dashcam")?.let { File(it, "buffer").deleteRecursively() }
+        for (file in waitingDir.listFiles().orEmpty()) {
+            try {
+                val video = file.extension == "mp4"
+                if (Build.VERSION.SDK_INT >= if (video) 29 else 30) {
+                    val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    writeToGallery(file.name, if (video) "video/mp4" else "application/x-subrip", collection) { uri ->
+                        val out = context.contentResolver.openOutputStream(uri) ?: throw IOException("Cannot open $uri")
+                        out.use { target -> file.inputStream().use { it.copyTo(target) } }
+                    }
+                } else {
+                    file.copyTo(File(savedDir, file.name), overwrite = true)
+                }
+                file.delete()
+            } catch (e: IOException) {
+                Log.e(TAG, "${file.name} stays hidden until the next start", e)
+            } catch (e: IllegalStateException) {
+                Log.e(TAG, "${file.name} stays hidden until the next start", e)
+            }
+        }
+    }
 
     fun hasSpace(): Boolean = bufferDir.usableSpace > MIN_FREE_BYTES
 
@@ -96,20 +130,24 @@ class DashcamStorage(private val context: Context) {
 
     private fun exportJoined(chosen: List<Pair<SegmentInfo, Formats>>): String? {
         val name = "RadarWatch_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(chosen.first().first.startMs))
+        val unlocked = isUnlocked()
+        val file = File(if (unlocked) savedDir else waitingDir, "$name.mp4")
         val spans = try {
-            if (Build.VERSION.SDK_INT >= 29) {
+            if (Build.VERSION.SDK_INT >= 29 && unlocked) {
                 writeToGallery("$name.mp4", "video/mp4", MediaStore.Video.Media.EXTERNAL_CONTENT_URI) { uri ->
-                    val file = context.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("Cannot open $uri")
-                    file.use { join(chosen, MediaMuxer(it.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)) }
+                    val clip = context.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("Cannot open $uri")
+                    clip.use { join(chosen, MediaMuxer(it.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)) }
                 }
             } else {
-                join(chosen, MediaMuxer(File(savedDir, "$name.mp4").path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4))
+                join(chosen, MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4))
             }
         } catch (e: IOException) {
             Log.e(TAG, "Saving dashcam clip $name failed", e)
+            if (!unlocked) file.delete()
             return null
         } catch (e: IllegalStateException) { // Thrown by the muxer and by the gallery for a duplicate name.
             Log.e(TAG, "Saving dashcam clip $name failed", e)
+            if (!unlocked) file.delete()
             return null
         }
         saveSubtitles(name, clipSubtitles(spans, synchronized(track) { track.toList() }))
@@ -120,14 +158,14 @@ class DashcamStorage(private val context: Context) {
         if (text.isEmpty()) return
         try {
             // Older versions do not let subtitles into the Movies folder.
-            if (Build.VERSION.SDK_INT >= 30) {
+            if (Build.VERSION.SDK_INT >= 30 && isUnlocked()) {
                 val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 writeToGallery("$name.srt", "application/x-subrip", files) { uri ->
                     val out = context.contentResolver.openOutputStream(uri) ?: throw IOException("Cannot open $uri")
                     out.use { it.write(text.toByteArray()) }
                 }
             } else {
-                File(savedDir, "$name.srt").writeText(text)
+                File(if (isUnlocked()) savedDir else waitingDir, "$name.srt").writeText(text)
             }
         } catch (e: IOException) {
             Log.w(TAG, "Subtitles for $name were not saved", e)

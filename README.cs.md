@@ -119,7 +119,7 @@ Aplikace ohlásí začátek a konec úseku, průměrnou rychlost nepočítá. Ú
 - Hlídání jde zapnout i vypnout dlaždicí v rychlém nastavení telefonu.
 - Vlastní radary a skrytá místa jde uložit do souboru a načíst v jiném telefonu. Soubor obsahuje jejich polohu.
 - První varování přijde podle rychlosti, nebo vždy 300, 500, 700 či 1000 m předem.
-- Obrazovka se umí sama rozsvítit a ukázat mapu, buď při varování, nebo na celou jízdu. Bez rootu k tomu potřebuje povolení zobrazovat se přes ostatní aplikace.
+- Obrazovka se umí sama rozsvítit a ukázat mapu, buď při varování, nebo na celou jízdu. Bez rootu k tomu potřebuje povolení zobrazovat se přes ostatní aplikace. Bez nabíječky zhasne, když auto minutu stojí, a po rozjezdu se zase rozsvítí.
 
 ## Mapa a internet
 
@@ -145,6 +145,12 @@ Přepínač „Využít root“:
 - volitelně zachytává veškerý provoz Wi‑Fi v monitor módu. Jen za jízdy a telefon je při tom odpojený od Wi‑Fi. Vyzkoušeno na POCO F1.
 
 Pokud se Magisk nezeptá, povolte aplikaci ručně v záložce Superuser. Vypnutí přepínače skript i výjimku odstraní.
+
+### Zapnutí vybitého telefonu nabíječkou (POCO F1)
+
+`tools/autoboot/install.sh` přidá do systému LineageOS (sestavení userdebug) malou službu. Vypnutý telefon na nabíječce počká na 2 % baterie a sám spustí Android. S volbou „Celou jízdu“ se otevře i aplikace a dashcam nahrává bez odemčení telefonu. Aktualizaci LineageOS služba přežije díky skriptu v `addon.d`, což není vyzkoušené.
+
+Telefon se zapne při každém nabíjení, i když ho vypnete sami. Službu odstraní `tools/autoboot/install.sh remove`.
 
 ## Dva telefony
 
@@ -192,6 +198,8 @@ Volitelná, výchozí stav vypnuto. Po zapnutí se o nic nestaráte:
 Buffer tvoří 10sekundové soubory dělené na klíčovém snímku, takže mezi nimi nechybí obraz a při pádu telefonu se ztratí nejvýš posledních 10 sekund. Citlivost na náraz není vyzkoušená na skutečné nehodě. Čtení cedulí běží zároveň, ale bez dvojnásobného přiblížení, takže cedule přečte až zblízka.
 
 Bez rootu Android po restartu telefonu nepustí ke kameře aplikaci, kterou nikdo neotevřel. Radar Watch na to upozorní.
+
+S rootem nahrává hned po startu, i když telefon ještě nikdo neodemkl. Buffer proto leží v úložišti, které nechrání zámek obrazovky. Video uložené před prvním odemčením se v galerii objeví až po něm.
 
 ## Data
 

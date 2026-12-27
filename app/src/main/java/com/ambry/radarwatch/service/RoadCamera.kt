@@ -72,6 +72,7 @@ class RoadCamera(
     private var analysis: ImageAnalysis? = null
     private var encoder: DashcamEncoder? = null
     private var recovered = false
+    private var published = false
     private var saving = false
 
     /** Minutes of a clip asked for while another one is being saved. */
@@ -113,6 +114,10 @@ class RoadCamera(
                 storage.deleteBrokenFiles()
                 if (storage.isPending()) export(bufferMinutes)
             }
+        }
+        if (!published && storage.isUnlocked()) {
+            published = true
+            ioExecutor.execute(storage::publishWaiting)
         }
         if (wanted == jobs && (bound || !(wanted.signs || wanted.dashcam))) return
         if (wanted != jobs) previewUnsupported = false

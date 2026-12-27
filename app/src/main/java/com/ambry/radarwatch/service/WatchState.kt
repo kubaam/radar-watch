@@ -28,6 +28,8 @@ data class WatchState(
     /** Patrols of the group arrive at once. */
     val groupOnline: Boolean = false,
     val updating: Boolean = false,
+    /** See [com.ambry.radarwatch.core.staysLit]. */
+    val staysLit: Boolean = false,
     /** Bumped whenever the event log changes. */
     val eventVersion: Int = 0,
     val legalWarning: String? = null,

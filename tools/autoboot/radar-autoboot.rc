@@ -1,0 +1,10 @@
+# Radar Watch: turns the phone on from the charging screen, see tools/autoboot/install.sh.
+service radar_autoboot /system/bin/sh /system/etc/radar-autoboot.sh
+    user root
+    group root system
+    seclabel u:r:su:s0
+    disabled
+    oneshot
+
+on charger
+    start radar_autoboot

@@ -193,7 +193,7 @@ fun WatchScreen(
 
     // Without sound the picture is all the driver has, so the screen must not go dark.
     val view = LocalView.current
-    SideEffect { view.keepScreenOn = state.mode == Mode.DRIVING && display.keepOn }
+    SideEffect { view.keepScreenOn = state.staysLit && display.keepOn }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Asphalt, surface = Asphalt, primary = SignBlue)) {
         Box(Modifier.fillMaxSize().background(Asphalt)) {

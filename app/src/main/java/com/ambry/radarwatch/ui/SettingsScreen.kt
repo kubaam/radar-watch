@@ -202,7 +202,7 @@ private fun LayoutCard(display: Display, phone: PhoneActions) = Card(tr("Velikos
     Option(tr("Radary mimo trasu", "Cameras off your way"), tr("Na mapě i ty, ke kterým nejedete", "Also those that you are not driving to"), display.otherCameras) { phone.setDisplay(display.copy(otherCameras = it)) }
     Option(tr("Malé ulice", "Small streets"), tr("Bez nich je mapa ve městě čitelnější", "Without them the map is clearer in towns"), display.smallRoads) { phone.setDisplay(display.copy(smallRoads = it)) }
     Option(tr("Celá obrazovka", "Full screen"), tr("Schová lišty telefonu, vrátíte je tažením od okraje", "Hides the bars of the phone, swipe from the edge to see them"), display.fullScreen) { phone.setDisplay(display.copy(fullScreen = it)) }
-    Option(tr("Nezhasínat za jízdy", "Stay on while driving"), tr("Jinak obrazovka zhasne podle telefonu, varuje zvuk", "Otherwise the screen goes dark like usual and the sound warns"), display.keepOn) { phone.setDisplay(display.copy(keepOn = it)) }
+    Option(tr("Nezhasínat za jízdy", "Stay on while driving"), tr("Bez nabíječky zhasne, když auto stojí", "Without a charger it goes dark when the car stands"), display.keepOn) { phone.setDisplay(display.copy(keepOn = it)) }
     Option(tr("Názvy míst", "Names of places"), tr("Obce na mapě", "Towns on the map"), display.towns) { phone.setDisplay(display.copy(towns = it)) }
     Option(tr("Kruhy vzdálenosti", "Distance rings"), tr("Měřítko kolem auta", "The scale around the car"), display.rings) { phone.setDisplay(display.copy(rings = it)) }
     Labeled(
