@@ -83,6 +83,15 @@ class RadioTest {
     }
 
     @Test
+    fun `many addresses of one maker are told once a minute`() {
+        assertEquals(RadioNews.FOUND, tracker.onSighting("a", -90, 0, checked = true, maker = "Axon"))
+        for (i in 1..50) assertNull(tracker.onSighting("fake$i", -90, i * 1_000L, checked = true, maker = "Axon"))
+        assertEquals("coming close is news", RadioNews.CLOSE, tracker.onSighting("b", -50, 51_000, checked = true, maker = "Axon"))
+        assertEquals("another maker", RadioNews.FOUND, tracker.onSighting("c", -90, 52_000, checked = true, maker = "Vitronic"))
+        assertEquals("a minute later", RadioNews.FOUND, tracker.onSighting("d", -90, 112_000, checked = true, maker = "Axon"))
+    }
+
+    @Test
     fun `makers are found by address and by name`() {
         assertEquals("Axon", RadioSignatures.match("00:25:df:12:34:56", null))
         assertEquals("Simicon", RadioSignatures.match("50:FF:99:0A:BC:DE", null))

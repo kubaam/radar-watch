@@ -81,9 +81,10 @@ class AlertEngine {
             val speeding = camera.limitKph != null && fix.speedKph > camera.limitKph + TOLERANCE_KPH
             val stage = if (distance <= near) CameraAlert.Stage.NEAR else CameraAlert.Stage.FAR
             // The same device often comes from two databases a few metres apart: treat it as one.
-            // Coming back from the other side is a new approach, though, and road works must not silence a camera behind them.
+            // Coming back from the other side is a new approach, though, and neither road works nor a patrol, which
+            // may be long gone, must silence a camera standing there.
             val previous = warned.find {
-                it.camera.kind.isTraffic == camera.kind.isTraffic && angleBetween(it.heading, heading) < 120 && distanceMeters(it.camera.lat, it.camera.lon, camera.lat, camera.lon) < SAME_PLACE_METERS
+                it.camera.kind.isTraffic == camera.kind.isTraffic && (it.camera.kind != CameraKind.PATROL || camera.kind == CameraKind.PATROL) && angleBetween(it.heading, heading) < 120 && distanceMeters(it.camera.lat, it.camera.lon, camera.lat, camera.lon) < SAME_PLACE_METERS
             }
             if (previous == null) {
                 warned += Warned(camera, heading, stage, fix.timeMs)

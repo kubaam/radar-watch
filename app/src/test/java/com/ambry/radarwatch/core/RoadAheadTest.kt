@@ -118,6 +118,15 @@ class RoadAheadTest {
     }
 
     @Test
+    fun `a patrol never silences a fixed camera at the same place`() {
+        val patrol = SpeedCamera("live", "3", CameraKind.PATROL, lat(400), lon(0))
+        val fixed = SpeedCamera("osm", "1", CameraKind.SPOT, lat(410), lon(0), 50, 0)
+        val fix = fix(100, 0, 0.0)
+        engine.alreadyTold(fix, patrol)
+        assertEquals(fixed.id, engine.onFix(fix, engine.ahead(fix, listOf(patrol, fixed), roads))?.camera?.id)
+    }
+
+    @Test
     fun `what was told at a longer distance is not repeated either`() {
         val patrol = camera(800, 0)
         val fix = fix(100, 0, 0.0)

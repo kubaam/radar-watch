@@ -14,9 +14,10 @@ class RadioTracker {
     }
 
     private val tracks = HashMap<String, Track>()
+    private val lastNews = HashMap<String, Pair<RadioNews, Long>>()
 
     /** [rssi] is null when the source does not tell it. [checked] sightings come from the radio free of errors. */
-    fun onSighting(mac: String, rssi: Int?, nowMs: Long, checked: Boolean = false): RadioNews? {
+    fun onSighting(mac: String, rssi: Int?, nowMs: Long, checked: Boolean = false, maker: String = mac): RadioNews? {
         tracks.values.removeAll { nowMs - it.lastMs > FORGET_MS }
         val track = tracks.getOrPut(mac) { Track(nowMs - MIN_GAP_MS, nowMs) }
         val separate = nowMs - track.lastMs >= MIN_GAP_MS
@@ -33,12 +34,17 @@ class RadioTracker {
         val told = track.told
         if (told != null && told >= news) return null
         track.told = news
+        // Many addresses at once are one place, or somebody playing with a transmitter.
+        val recent = lastNews[maker]
+        if (recent != null && nowMs - recent.second < MAKER_QUIET_MS && recent.first >= news) return null
+        lastNews[maker] = news to nowMs
         return news
     }
 
     private companion object {
         /** About 30 m in the open. */
         const val CLOSE_DBM = -65
+        const val MAKER_QUIET_MS = 60_000L
         const val MIN_GAP_MS = 1_000L
         const val COMPANION_MS = 3 * 60_000L
         const val FORGET_MS = 10 * 60_000L

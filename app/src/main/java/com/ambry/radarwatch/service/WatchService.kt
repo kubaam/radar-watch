@@ -769,7 +769,7 @@ class WatchService : LifecycleService() {
 
     private fun onRadioHit(maker: String, id: String, rssi: Int?, checked: Boolean) {
         if (mode != Mode.DRIVING) return
-        val news = transmitters.onSighting(id, rssi, SystemClock.elapsedRealtime(), checked) ?: return
+        val news = transmitters.onSighting(id, rssi, SystemClock.elapsedRealtime(), checked, maker) ?: return
         val police = RadioSignatures.isPolice(maker)
         val strength = rssi?.let { " $it dBm" }.orEmpty()
         event(tr("Vysílač $maker v dosahu ($id$strength)", "$maker transmitter in range ($id$strength)"))
