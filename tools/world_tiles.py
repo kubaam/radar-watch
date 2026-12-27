@@ -10,7 +10,7 @@ import math
 import sys
 import urllib.parse
 import urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 DEGREES = 5
@@ -20,9 +20,14 @@ RELATIONS = (
     '[out:json][timeout:180];relation["type"="enforcement"]["enforcement"~"^(maxspeed|average_speed|traffic_signals)$"];'
     "out body qt;node(r);out skel qt;"
 )
+# Some sections are drawn only as the measured road, without their start and end.
+WAYS = '[out:json][timeout:180];relation["type"="enforcement"]["enforcement"="average_speed"];way(r);out geom qt;'
 KEPT_TAGS = {"highway", "enforcement", "type", "maxspeed", "direction", "camera:direction"}
 # The world had 80 000 and 34 800 in December 2026. Much less means a broken answer.
 MIN_CAMERAS, MIN_RELATIONS = 64_000, 27_000
+MIN_SECTION_METERS = 200
+# Far above the ids of OpenStreetMap.
+MADE_UP_ID = 10**12
 
 
 def download(query: str) -> list[dict]:
@@ -73,6 +78,57 @@ def split(cameras: list[dict], related: list[dict]) -> dict[tuple[int, int], lis
     return {key: list(elements.values()) for key, elements in tiles.items()}
 
 
+def meters(a: dict, b: dict) -> float:
+    east = math.radians(b["lon"] - a["lon"]) * math.cos(math.radians(a["lat"]))
+    return math.hypot(math.radians(b["lat"] - a["lat"]), east) * 6_371_000
+
+
+def is_one_way(way: dict) -> bool:
+    tags = way.get("tags", {})
+    return tags.get("oneway") == "yes" or (tags.get("highway") == "motorway" and "oneway" not in tags)
+
+
+def chains(ways: list[dict]) -> list[list[dict]]:
+    """Ways that touch at their ends belong to one stretch of road."""
+    found: list[list[dict]] = []
+    for way in ways:
+        ends = {way["nodes"][0], way["nodes"][-1]}
+        touching = [c for c in found if any(ends & {w["nodes"][0], w["nodes"][-1]} for w in c)]
+        found = [c for c in found if c not in touching] + [[way, *(w for c in touching for w in c)]]
+    return found
+
+
+def sections_of_ways(relations: list[dict], ways: list[dict]) -> list[dict]:
+    """Relations with `from` and `to`, and those nodes, for average-speed relations that hold only ways."""
+    by_id = {way["id"]: way for way in ways}
+    made: list[dict] = []
+    for relation in relations:
+        members = relation.get("members", [])
+        if relation["tags"].get("enforcement") != "average_speed" or {"from", "to"} <= {m["role"] for m in members}:
+            continue
+        ids = dict.fromkeys(m["ref"] for m in members if m["type"] == "way" and m["ref"] in by_id)
+        pairs = []
+        for chain in chains([by_id[i] for i in ids]):
+            touches = Counter(end for way in chain for end in (way["nodes"][0], way["nodes"][-1]))
+            ends = [node for node, count in touches.items() if count == 1]
+            if len(ends) != 2:
+                continue  # A junction or a circle: nobody can say where it starts.
+            places = {n: {"type": "node", "id": n, **g} for way in chain for n, g in zip(way["nodes"], way["geometry"]) if n in ends}
+            limits = {way.get("tags", {}).get("maxspeed") for way in chain}
+            tags = {"maxspeed": limits.pop()} if len(limits) == 1 and None not in limits else {}
+            directions = [ends, ends[::-1]]
+            if all(map(is_one_way, chain)):
+                directions = [d for d in directions if d[0] in {way["nodes"][0] for way in chain} and d[1] in {way["nodes"][-1] for way in chain}]
+            if meters(places[ends[0]], places[ends[1]]) >= MIN_SECTION_METERS:
+                pairs += [(start, end, places, tags) for start, end in directions]
+        for number, (start, end, places, tags) in enumerate(pairs, 1):
+            made += [places[start], places[end], {
+                "type": "relation", "id": number * MADE_UP_ID + relation["id"], "tags": tags | relation["tags"],
+                "members": [{"type": "node", "ref": start, "role": "from"}, {"type": "node", "ref": end, "role": "to"}],
+            }]
+    return made
+
+
 def main() -> None:
     target = Path(sys.argv[1])
     target.mkdir(parents=True, exist_ok=True)
@@ -81,7 +137,9 @@ def main() -> None:
     print(f"{len(cameras)} cameras, {relations} relations")
     if len(cameras) < MIN_CAMERAS or relations < MIN_RELATIONS:
         sys.exit("Suspiciously few, keeping the old data")
-    tiles = split(cameras, related)
+    drawn = sections_of_ways([e for e in related if e["type"] == "relation"], download(WAYS))
+    print(f"{sum(e['type'] == 'relation' for e in drawn)} sections known only as a road")
+    tiles = split(cameras, related + drawn)
     for lat in range(-90, 90, DEGREES):
         for lon in range(-180, 180, DEGREES):
             text = json.dumps({"elements": tiles.get((lat, lon), [])}, ensure_ascii=False, separators=(",", ":"))

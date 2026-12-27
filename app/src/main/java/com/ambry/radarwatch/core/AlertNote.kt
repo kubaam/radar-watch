@@ -37,7 +37,7 @@ data class Banner(
 fun cameraBanner(label: String, ahead: CameraAhead, speedKph: Double): Banner {
     // The same scale and rounding as on the sign, which is on the screen too.
     val note = alertNote(label, ahead.camera, ahead.distance, AlertEngine.AHEAD_METERS, speedKph)
-    val distance = Units.distance(ahead.distance)
+    val distance = Units.distance(ahead.distance).replace(' ', '\u00A0') // The unit must not fall to the next line.
     val slowDown = if (note.tooFast) tr("Zpomalte, jedete ${Units.speed(speedKph)}", "Slow down, you go ${Units.speed(speedKph)}") else ""
     return Banner(
         Banner.Slot.CAMERA, tr("$label za $distance", "$label in $distance"), listOf(slowDown, ahead.detail()).filter { it.isNotEmpty() }.joinToString(", "),

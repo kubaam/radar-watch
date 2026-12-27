@@ -37,7 +37,7 @@ class AlertNoteTest {
     fun theCardSaysWhatItWarnsAbout() {
         val ahead = CameraAhead(camera, 300.0, Side.LEFT, Measured.THIS_WAY)
         val calm = cameraBanner("Radar", ahead, 50.0)
-        assertTrue(calm.title, "Radar" in calm.title && "300 m" in calm.title)
+        assertTrue(calm.title, "Radar" in calm.title && "300\u00A0m" in calm.title)
         assertEquals(ahead.detail(), calm.text)
         assertEquals(listOf(CameraKind.SPOT, 50, 85, false), listOf(calm.kind, calm.limitKph, calm.progress, calm.urgent))
         val fast = cameraBanner("Radar", ahead, 71.0)
