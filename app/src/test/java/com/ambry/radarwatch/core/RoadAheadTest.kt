@@ -1,6 +1,7 @@
 package com.ambry.radarwatch.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -107,6 +108,27 @@ class RoadAheadTest {
         assertEquals(50, device.camera.limitKph)
         assertEquals(Side.RIGHT, device.side)
         assertEquals(Measured.THIS_WAY, device.measured)
+    }
+
+    @Test
+    fun `a gantry known also as a speed camera is told as the start of a section`() {
+        val spot = SpeedCamera("osm", "1", CameraKind.SPOT, lat(590), lon(0), 50, 0)
+        val gantry = SpeedCamera("mapatlas", "2", CameraKind.SECTION, lat(600), lon(0), null, 0, true)
+        val fix = fix(300, 0, 0.0)
+        val ahead = engine.ahead(fix, listOf(spot, gantry), roads)
+        val told = engine.onFix(fix, ahead)!!.camera
+        assertEquals(CameraKind.SECTION to 50, told.kind to told.limitKph)
+        assertEquals("the closer record gives the distance", 290.0, ahead.single().distance, 2.0)
+    }
+
+    @Test
+    fun `a speed camera inside a section is not silenced by a gantry beside it`() {
+        val spot = SpeedCamera("osm", "1", CameraKind.SPOT, lat(590), lon(0), 50, 0)
+        val gantry = SpeedCamera("mapatlas", "2", CameraKind.SECTION, lat(600), lon(0), null, 0, true)
+        val fix = fix(300, 0, 0.0)
+        val inside = { camera: SpeedCamera -> camera.kind == CameraKind.SECTION }
+        assertNotNull(engine.onFix(fix, engine.ahead(fix, listOf(spot, gantry), roads), inside))
+        assertNull(AlertEngine().run { onFix(fix, ahead(fix, listOf(gantry), roads), inside) })
     }
 
     @Test

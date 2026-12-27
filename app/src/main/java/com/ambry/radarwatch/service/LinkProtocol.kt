@@ -1,5 +1,6 @@
 package com.ambry.radarwatch.service
 
+import com.ambry.radarwatch.core.Banner
 import com.ambry.radarwatch.core.CameraAhead
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Fix
@@ -50,6 +51,7 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("updating", state.updating)
     put("eventVersion", state.eventVersion)
     put("legal", state.legalWarning)
+    put("banners", JSONArray(state.banners.map { it.encode() }))
     put("internet", state.internet)
     put("recording", state.dashcamRecording)
     put("buffer", state.dashcamBufferSeconds)
@@ -82,6 +84,30 @@ private fun Options.encode() = JSONObject().apply {
     put("zones", warnZones)
     put("traffic", warnTraffic)
     put("group", group)
+}
+
+private fun Banner.encode() = JSONObject().apply {
+    put("slot", slot.name)
+    put("title", title)
+    put("text", text)
+    put("kind", kind?.name)
+    put("limit", limitKph)
+    put("progress", progress)
+    put("urgent", urgent)
+}
+
+/** Null for a slot that this version does not know. */
+private fun JSONObject.banner(): Banner? {
+    val slot = Banner.Slot.entries.find { it.name == optString("slot") } ?: return null
+    return Banner(
+        slot = slot,
+        title = optString("title"),
+        text = optString("text"),
+        kind = CameraKind.entries.find { it.name == optString("kind") },
+        limitKph = optionalInt("limit"),
+        progress = optionalInt("progress"),
+        urgent = optBoolean("urgent"),
+    )
 }
 
 private fun CameraAhead.encode() = camera.encode().put("m", distance).put("side", side?.name).put("measured", measured.name)
@@ -122,6 +148,7 @@ fun decodeSnapshot(line: String): Snapshot {
         updating = json.optBoolean("updating"),
         eventVersion = json.optInt("eventVersion"),
         legalWarning = json.optionalText("legal"),
+        banners = json.optJSONArray("banners")?.objects().orEmpty().mapNotNull { it.banner() },
         internet = json.optionalText("internet"),
         dashcamRecording = json.optBoolean("recording"),
         dashcamBufferSeconds = json.optInt("buffer"),

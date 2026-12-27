@@ -9,6 +9,8 @@ data class CameraAhead(
     /** Where it stands as seen by the driver, null when that is not known. */
     val side: Side? = null,
     val measured: Measured = Measured.UNKNOWN,
+    /** Some source knows an ordinary camera here, whatever else stands beside it. */
+    val alsoSpot: Boolean = false,
 )
 
 /**
@@ -75,9 +77,10 @@ class AlertEngine {
         val heading = fix.bearing ?: return null
         val near = nearMeters(fix.speedMps)
         val lead = lead(fix)
-        for ((camera, distance) in ahead) {
+        for (next in ahead) {
+            val (camera, distance) = next
             if (distance > lead) break
-            if (covered(camera)) continue
+            if (covered(camera) && !next.alsoSpot) continue
             val speeding = camera.limitKph != null && fix.speedKph > camera.limitKph + TOLERANCE_KPH
             val stage = if (distance <= near) CameraAlert.Stage.NEAR else CameraAlert.Stage.FAR
             // The same device often comes from two databases a few metres apart: treat it as one.

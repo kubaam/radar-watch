@@ -1,5 +1,6 @@
 package com.ambry.radarwatch.service
 
+import com.ambry.radarwatch.core.Banner
 import com.ambry.radarwatch.core.CameraAhead
 import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.SpeedCamera
@@ -33,6 +34,8 @@ data class WatchState(
     /** Bumped whenever the event log changes. */
     val eventVersion: Int = 0,
     val legalWarning: String? = null,
+    /** Warnings on the screen now, at most one of each slot. */
+    val banners: List<Banner> = emptyList(),
     /** How the phone gets to the internet, null when it does not. */
     val internet: String? = null,
     val dashcamRecording: Boolean = false,

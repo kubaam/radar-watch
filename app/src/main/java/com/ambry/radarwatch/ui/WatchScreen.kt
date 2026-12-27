@@ -87,9 +87,9 @@ import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.Measured
 import com.ambry.radarwatch.core.Options
 import com.ambry.radarwatch.core.ScreenMode
-import com.ambry.radarwatch.core.Side
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.isNewer
+import com.ambry.radarwatch.core.detail
 import com.ambry.radarwatch.core.isSameDeviceAs
 import com.ambry.radarwatch.core.mostImportant
 import com.ambry.radarwatch.core.Units
@@ -201,6 +201,7 @@ fun WatchScreen(
             if (settingsOpen) {
                 BackHandler { settingsOpen = false }
                 SettingsScreen(options, display, state, message, rootBusy, sources, link, version, update, events, actions, phone) { settingsOpen = false }
+                Banners(state.banners, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp))
             } else {
                 DriveScreen(options, display, state, message, link, update, actions, phone) { settingsOpen = true }
             }
@@ -269,6 +270,10 @@ private fun DriveScreen(
                     Arrangement.spacedBy(10.dp), Alignment.End) {
                     AbsentButton(state, actions)
                 }
+                Banners(
+                    state.banners,
+                    Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)).padding(10.dp),
+                )
                 PanelEdge(
                     Modifier.align(if (display.panelRight) Alignment.CenterEnd else Alignment.CenterStart),
                     onDrag = { moved ->
@@ -292,6 +297,7 @@ private fun DriveScreen(
             DashcamWindow(state, showCamera, display, phone, safe.padding(top = SIGN_HEIGHT * scale - 24.dp, bottom = below))
             Column(safe.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Scaled(scale) { SignBoard(state, display.details) }
+                Banners(state.banners)
                 AbsentButton(state, actions)
                 notes()
             }
@@ -490,21 +496,6 @@ private fun SignBoard(state: WatchState, details: Boolean, compact: Boolean = fa
         }
     }
 }
-
-/** Side of the road and measured traffic, as far as the data know. */
-private fun CameraAhead.detail(): String = listOfNotNull(
-    when (side) {
-        Side.LEFT -> tr("vlevo", "left")
-        Side.RIGHT -> tr("vpravo", "right")
-        null -> null
-    },
-    if (camera.kind.isTraffic) null else when (measured) {
-        Measured.THIS_WAY -> tr("měří váš směr", "measures your way")
-        Measured.BOTH_WAYS -> tr("měří oba směry", "measures both ways")
-        // Better than to look sure: it may be there for the opposite traffic.
-        Measured.UNKNOWN -> if (camera.kind == CameraKind.PATROL) null else tr("možná oba směry", "maybe both ways")
-    },
-).joinToString(", ")
 
 @Composable
 private fun Speed(state: WatchState, openSettings: () -> Unit, compact: Boolean = false) {

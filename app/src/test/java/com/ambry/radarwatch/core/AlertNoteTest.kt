@@ -34,6 +34,19 @@ class AlertNoteTest {
     }
 
     @Test
+    fun theCardSaysWhatItWarnsAbout() {
+        val ahead = CameraAhead(camera, 300.0, Side.LEFT, Measured.THIS_WAY)
+        val calm = cameraBanner("Radar", ahead, 50.0)
+        assertTrue(calm.title, "Radar" in calm.title && "300 m" in calm.title)
+        assertEquals(ahead.detail(), calm.text)
+        assertEquals(listOf(CameraKind.SPOT, 50, 85, false), listOf(calm.kind, calm.limitKph, calm.progress, calm.urgent))
+        val fast = cameraBanner("Radar", ahead, 71.0)
+        assertTrue(fast.urgent)
+        assertTrue(fast.text, "71" in fast.text && ahead.detail() in fast.text)
+        assertEquals("nothing known, nothing said", "", cameraBanner("Hlídka", CameraAhead(camera.copy(kind = CameraKind.PATROL), 300.0), 50.0).text)
+    }
+
+    @Test
     fun usesTheUnitsOfTheCountry() {
         Units.country = "GB"
         assertEquals("limit 31 mph", alertNote("Radar", camera, 300.0, 500.0, 40.0).text)

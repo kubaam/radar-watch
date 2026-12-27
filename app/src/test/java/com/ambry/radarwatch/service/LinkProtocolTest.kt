@@ -1,5 +1,6 @@
 package com.ambry.radarwatch.service
 
+import com.ambry.radarwatch.core.Banner
 import com.ambry.radarwatch.core.CameraAhead
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Fix
@@ -24,7 +25,9 @@ class LinkProtocolTest {
             WatchState(
                 mode = Mode.DRIVING, fix = Fix(50.0, 14.5, 25.0, 359.5, timeMs = 0), ahead = listOf(CameraAhead(near, 111.0)),
                 around = listOf(near), inSection = true, sectionLimitKph = 80, roadLimitKph = 90, gpsOff = true, signCameraOn = true,
-                cameraCount = 1234, hiddenCount = 3, nearby = near, groupOnline = true, updating = true, eventVersion = 7, legalWarning = "Pozor", internet = "Bluetooth",
+                cameraCount = 1234, hiddenCount = 3, nearby = near, groupOnline = true, updating = true, eventVersion = 7, legalWarning = "Pozor",
+                banners = listOf(Banner(Banner.Slot.CAMERA, "Radar za 300 m", "vlevo", CameraKind.SPOT, 50, 40, urgent = true), Banner(Banner.Slot.GPS, "Ztracen signál GPS")),
+                internet = "Bluetooth",
                 dashcamRecording = true, dashcamBufferSeconds = 60, dashcamSavedCount = 2, dashcamSaving = true,
             ),
             Options(

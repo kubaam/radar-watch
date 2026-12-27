@@ -23,19 +23,24 @@ fun oneForEachDevice(cameras: Collection<SpeedCamera>): List<SpeedCamera> {
     return kept
 }
 
+/** A gantry of a section is often recorded as an ordinary camera too, and the driver needs to hear about the section. */
+private fun SpeedCamera.isSameGantryAs(other: SpeedCamera): Boolean =
+    setOf(kind, other.kind) == setOf(CameraKind.SECTION, CameraKind.SPOT) && distanceMeters(lat, lon, other.lat, other.lon) < SAME_DEVICE_METERS
+
 /** Joins what several records of one device know. The closest one gives the distance, so [ahead] must be sorted by it. */
 internal fun joined(ahead: List<CameraAhead>): List<CameraAhead> {
     val devices = mutableListOf<MutableList<CameraAhead>>()
-    for (next in ahead) (devices.find { it.first().camera.isSameDeviceAs(next.camera) } ?: mutableListOf<CameraAhead>().also(devices::add)) += next
+    for (next in ahead) (devices.find { it.first().camera.run { isSameDeviceAs(next.camera) || isSameGantryAs(next.camera) } } ?: mutableListOf<CameraAhead>().also(devices::add)) += next
     return devices.map { records ->
         val first = records.first()
         first.copy(
-            camera = first.camera.copy(
+            camera = (records.find { it.camera.kind == CameraKind.SECTION } ?: first).camera.copy(
                 limitKph = records.firstNotNullOfOrNull { it.camera.limitKph },
                 end = records.firstNotNullOfOrNull { it.camera.end },
             ),
             side = records.firstNotNullOfOrNull { it.side },
             measured = records.maxOf { it.measured },
+            alsoSpot = records.any { it.camera.kind == CameraKind.SPOT },
         )
     }
 }
