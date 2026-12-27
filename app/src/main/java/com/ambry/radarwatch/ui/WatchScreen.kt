@@ -263,17 +263,15 @@ private fun DriveScreen(
         }
         val map: @Composable RowScope.() -> Unit = {
             Box(Modifier.weight(1f).fillMaxHeight()) {
+                var cards by remember { mutableStateOf(0) }
                 MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = 24.dp, below = 0.dp)
-                DashcamWindow(state, showCamera, display, phone, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)))
+                DashcamWindow(state, showCamera, display, phone, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)).padding(top = with(LocalDensity.current) { cards.toDp() }))
                 Column(
                     Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)).padding(10.dp),
                     Arrangement.spacedBy(10.dp), Alignment.End) {
+                    Banners(state.banners, Modifier.align(Alignment.CenterHorizontally).onSizeChanged { cards = it.height })
                     AbsentButton(state, actions)
                 }
-                Banners(
-                    state.banners,
-                    Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)).padding(10.dp),
-                )
                 PanelEdge(
                     Modifier.align(if (display.panelRight) Alignment.CenterEnd else Alignment.CenterStart),
                     onDrag = { moved ->
@@ -291,13 +289,14 @@ private fun DriveScreen(
         }
     } else {
         var panel by remember { mutableStateOf(0) }
+        var cards by remember { mutableStateOf(0) }
         Box(Modifier.fillMaxSize()) {
             val below = with(LocalDensity.current) { panel.toDp() }
             MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = SIGN_HEIGHT * scale, below = below)
-            DashcamWindow(state, showCamera, display, phone, safe.padding(top = SIGN_HEIGHT * scale - 24.dp, bottom = below))
+            DashcamWindow(state, showCamera, display, phone, safe.padding(top = SIGN_HEIGHT * scale - 24.dp + with(LocalDensity.current) { cards.toDp() }, bottom = below))
             Column(safe.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Scaled(scale) { SignBoard(state, display.details) }
-                Banners(state.banners)
+                Banners(state.banners, Modifier.onSizeChanged { cards = it.height })
                 AbsentButton(state, actions)
                 notes()
             }

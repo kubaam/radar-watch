@@ -129,6 +129,21 @@ def sections_of_ways(relations: list[dict], ways: list[dict]) -> list[dict]:
     return made
 
 
+def surveyed_sections(entries: list[dict]) -> list[dict]:
+    """Sections from surveys that the authorities have published and OpenStreetMap does not hold yet."""
+    made: list[dict] = []
+    for entry in entries:
+        for start, end in [(entry["from"], entry["to"])] + ([(entry["to"], entry["from"])] if entry["both"] else []):
+            first = 100 * MADE_UP_ID + len(made)
+            made += [{"type": "node", "id": first + i, "lat": lat, "lon": lon} for i, (lat, lon) in enumerate((start, end))]
+            made.append({
+                "type": "relation", "id": first,
+                "tags": {"type": "enforcement", "enforcement": "average_speed"} | ({"maxspeed": str(entry["limit"])} if entry["limit"] else {}),
+                "members": [{"type": "node", "ref": first, "role": "from"}, {"type": "node", "ref": first + 1, "role": "to"}],
+            })
+    return made
+
+
 def main() -> None:
     target = Path(sys.argv[1])
     target.mkdir(parents=True, exist_ok=True)
@@ -139,7 +154,8 @@ def main() -> None:
         sys.exit("Suspiciously few, keeping the old data")
     drawn = sections_of_ways([e for e in related if e["type"] == "relation"], download(WAYS))
     print(f"{sum(e['type'] == 'relation' for e in drawn)} sections known only as a road")
-    tiles = split(cameras, related + drawn)
+    surveyed = surveyed_sections(json.loads((Path(__file__).parent / "sections.json").read_text(encoding="utf-8")))
+    tiles = split(cameras, related + drawn + surveyed)
     for lat in range(-90, 90, DEGREES):
         for lon in range(-180, 180, DEGREES):
             text = json.dumps({"elements": tiles.get((lat, lon), [])}, ensure_ascii=False, separators=(",", ":"))

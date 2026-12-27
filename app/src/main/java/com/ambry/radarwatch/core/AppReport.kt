@@ -30,8 +30,18 @@ private const val CAMERA = "radar(?:y|u|em|ů|s|e|es|en|ów)?|měření rychlost
     "blitzer|geschwindigkeitskontrolle|fotoradar\\p{L}*|kontrola prędkości|contrôle de vitesse|autovelox|controle de velocidade|" +
     "control de velocidad|flitser|snelheidscontrole|traffipax|камер\\p{L}* скорости|радар\\p{L}*|단속"
 
+private const val SECTION = "úsekové(?: měření)?|úsekový radar|average[- ]speed(?: camera| check| zone)?s?|section control|abschnittskontrolle|" +
+    "odcinkow\\p{L}* pomiar\\p{L}*(?: prędkości)?|radar tronçon|vitesse moyenne|velocidad media|radar de tramo|trajectcontrole|velocità media"
+
+/** Only what stands there for good: a "speed check" or a mobile radar is gone tomorrow. */
+private const val FIXED = "radar(?:y|u|em|ů|s|e|es|en|ów)?|speed cameras?|fotoradar\\p{L}*|autovelox|камер\\p{L}* скорости"
+private const val PASSING = "mobil\\p{L}*|mobile|przenośn\\p{L}*|dočasn\\p{L}*|temporary|pohyblivý"
+
 private val POLICE_WORD = word(POLICE)
-private val ENFORCEMENT = word("$POLICE|$CAMERA")
+private val SECTION_WORD = word(SECTION)
+private val FIXED_WORD = word(FIXED)
+private val PASSING_WORD = word(PASSING)
+private val ENFORCEMENT = word("$POLICE|$SECTION|$CAMERA")
 
 private val DISTANCE = Regex(
     """(?<![\d.,])(\d+(?:[.,]\d+)?)\s?(km|mi|miles?|ft|feet|yd|yards?|m|metrů|metrov|meters?|metres?|mètres|metros|metri|км|м)(?!\p{L})(?!\s?/)""",
@@ -45,6 +55,14 @@ fun isEnforcementReport(text: String): Boolean = ENFORCEMENT.containsMatchIn(tex
 
 /** Navigation apps report cameras as well as patrols, and the two sound different. */
 fun isPolice(text: String): Boolean = POLICE_WORD.containsMatchIn(text)
+
+/** What to remember for the next rides from a report, null when it may be gone by then. */
+fun lastingCamera(text: String): CameraKind? = when {
+    isPolice(text) || PASSING_WORD.containsMatchIn(text) -> null
+    SECTION_WORD.containsMatchIn(text) -> CameraKind.SECTION
+    FIXED_WORD.containsMatchIn(text) -> CameraKind.REPORTED
+    else -> null
+}
 
 /** How far ahead the report says it is. */
 fun reportMeters(text: String): Double? = DISTANCE.find(text)?.let { match ->

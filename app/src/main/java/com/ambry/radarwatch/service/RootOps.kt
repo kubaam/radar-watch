@@ -105,8 +105,9 @@ object RootOps {
      * scans in two minutes, root is exempt. The shell ends by itself when the app dies.
      */
     fun openWifiScanner(): Process? = try {
-        ProcessBuilder("su", "-c", "while read -r _; do cmd wifi start-scan; done")
-            .redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
+        // The sweep takes a third of a second instead of four, on the channels that reach farthest. Never while the chip captures.
+        val sweep = "[ \"\$(cat /sys/module/wlan/parameters/con_mode 2>/dev/null)\" = 4 ] || iw dev wlan0 scan freq 2412 2437 2462 flush | grep -E '^BSS|signal:|SSID:'"
+        ProcessBuilder("su", "-c", "while read -r kind; do if [ \"\$kind\" = full ]; then cmd wifi start-scan >/dev/null; else $sweep; fi; done 2>/dev/null").start()
     } catch (e: IOException) {
         Log.i(TAG, "No root: ${e.message}")
         null

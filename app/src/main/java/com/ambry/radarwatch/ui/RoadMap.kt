@@ -59,6 +59,7 @@ import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.MapColors
 import com.ambry.radarwatch.core.MapMotion
 import com.ambry.radarwatch.core.MapView
+import com.ambry.radarwatch.core.Mark
 import com.ambry.radarwatch.core.RoadCell
 import com.ambry.radarwatch.core.RoadFile
 import com.ambry.radarwatch.core.SpeedCamera
@@ -69,6 +70,7 @@ import com.ambry.radarwatch.core.isSunUp
 import com.ambry.radarwatch.core.metersAheadAt
 import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.tr
+import com.ambry.radarwatch.core.withoutOverlaps
 import com.ambry.radarwatch.data.Place
 import com.ambry.radarwatch.data.TileStore
 import com.ambry.radarwatch.data.placesOf
@@ -290,11 +292,24 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
 
             if (display.towns) drawLabels(measurer, places, palette, ::place)
             if (display.rings) drawScale(measurer, car, metersAhead, pxPerMeter, palette)
-            // Patrols and cameras ahead are drawn last so that they stay on top.
-            for (camera in cameras.filter { display.otherCameras || it.id in ahead || it.kind == CameraKind.PATROL || it.kind.isTraffic }.sortedWith(compareBy({ it.kind == CameraKind.PATROL || it.kind.isTraffic }, { it.id in ahead }, { it.limitKph != null }))) {
-                val at = place(camera.lat, camera.lon)
-                if (at.x in 0f..size.width && at.y in 0f..size.height) drawCamera(measurer, camera, at, camera.id in ahead, display.iconPercent / 100f)
-            }
+            // What the driver is heading for comes first, then patrols and sections, as in the warning.
+            val marks = cameras.filter { display.otherCameras || it.id in ahead || it.kind == CameraKind.PATROL || it.kind.isTraffic }
+                .sortedWith(
+                    compareBy(
+                        { it.id !in ahead },
+                        { it.kind != CameraKind.PATROL && !it.kind.isTraffic },
+                        { it.kind == CameraKind.ZONE },
+                        { it.kind != CameraKind.SECTION },
+                        { it.limitKph == null },
+                        { it.id },
+                    ),
+                )
+                .map { camera ->
+                    val at = place(camera.lat, camera.lon)
+                    Mark(camera, at.x, at.y, markRadius(camera, camera.id in ahead) * display.iconPercent / 100f)
+                }
+                .filter { it.x in 0f..size.width && it.y in 0f..size.height }
+            for (mark in withoutOverlaps(marks)) drawCamera(measurer, mark.item, Offset(mark.x, mark.y), mark.item.id in ahead, mark.radius)
             rotate(if (display.headingUp) 0f else pose.heading.toFloat(), car) { drawCar(car) }
         }
         if (tiled) Box(Modifier.fillMaxSize().padding(bottom = below)) { Attribution() }
@@ -382,10 +397,13 @@ private fun DrawScope.drawCar(car: Offset) {
     drawPath(arrow, SignWhite, style = Stroke(3.dp.toPx()))
 }
 
-private fun DrawScope.drawCamera(measurer: TextMeasurer, camera: SpeedCamera, at: Offset, ahead: Boolean, scale: Float) {
+private fun DrawScope.markRadius(camera: SpeedCamera, ahead: Boolean): Float {
     // A patrol matters even beside the road, because it moves.
     val live = camera.kind == CameraKind.PATROL || camera.kind.isTraffic
-    val radius = (if (ahead) 19.dp else if (live) 15.dp else 11.dp).toPx() * scale
+    return (if (ahead) 19.dp else if (live) 15.dp else 11.dp).toPx()
+}
+
+private fun DrawScope.drawCamera(measurer: TextMeasurer, camera: SpeedCamera, at: Offset, ahead: Boolean, radius: Float) {
     if (ahead) drawCircle((if (camera.kind == CameraKind.PATROL) SignBlue else SignRed).copy(alpha = 0.3f), radius * 1.7f, at)
     val limit = camera.limitKph
     if (ahead && limit != null) drawLimit(measurer, camera.kind, Units.speed(limit), at, radius) else drawKind(camera.kind, at, radius)

@@ -117,4 +117,19 @@ class RadioTest {
         assertEquals(-71, RadioSignatures.frameStrength(frame))
         assertNull(RadioSignatures.frameStrength("no radio header"))
     }
+
+    @Test
+    fun `a quick sweep is read network by network`() {
+        val reader = SweepReader()
+        val lines = """
+            BSS 48:e3:c3:01:02:03(on wlan0)
+            	signal: -87.00 dBm
+            	SSID: 
+            BSS 00:11:22:33:44:55(on wlan0) -- associated
+            	signal: -44.00 dBm
+            	SSID: AXON-X1 car
+            	SSID: a copy from another element
+        """.trimIndent().lines()
+        assertEquals(listOf(Network("48:e3:c3:01:02:03", "", -87), Network("00:11:22:33:44:55", "AXON-X1 car", -44)), lines.mapNotNull(reader::onLine))
+    }
 }

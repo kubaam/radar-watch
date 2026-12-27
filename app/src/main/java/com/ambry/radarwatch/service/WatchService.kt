@@ -76,6 +76,7 @@ import com.ambry.radarwatch.core.alertNote
 import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.isSameDeviceAs
+import com.ambry.radarwatch.core.lastingCamera
 import com.ambry.radarwatch.core.legalWarning
 import com.ambry.radarwatch.core.staysLit
 import com.ambry.radarwatch.core.isPolice
@@ -341,16 +342,26 @@ class WatchService : LifecycleService() {
         val fix = lastFix?.takeIf { SystemClock.elapsedRealtime() - lastFixAt <= REPORT_MAX_AGE_MS } ?: return true
         val at = roadAhead.placeAhead(fix, meters) ?: return true
         val now = System.currentTimeMillis()
+        val lasting = lastingCamera(text)
         val patrol = Patrol(if (isPolice(text)) CameraKind.PATROL else CameraKind.REPORTED, at.lat, at.lon, now)
         // The start of a section or of a zone says nothing about a camera that stands there now.
         val known = WatchState.flow.value.ahead.map { it.camera }.find {
-            it.kind != CameraKind.SECTION && it.kind != CameraKind.ZONE && !it.kind.isTraffic &&
+            (it.kind != CameraKind.SECTION || lasting == CameraKind.SECTION) && it.kind != CameraKind.ZONE && !it.kind.isTraffic &&
                 (it.kind == CameraKind.PATROL) == (patrol.kind == CameraKind.PATROL) &&
                 distanceMeters(it.lat, it.lon, at.lat, at.lon) < KNOWN_METERS
         }
         if (known != null) {
             if (known.kind == CameraKind.PATROL) patrols.add(patrol.copy(lat = known.lat, lon = known.lon), now) // It is still there.
             return false
+        }
+        if (lasting != null) {
+            // Stays only in this phone, like the driver's own reports. "Not there" removes it.
+            val camera = SpeedCamera(SOURCE_APP, now.toString(), lasting, at.lat, at.lon, travelDeg = fix.bearing?.roundToInt()?.mod(360))
+            db.addReport(camera)
+            loadedAt = null
+            engine.alreadyTold(fix, camera)
+            event(tr("Zapamatováno z navigace: ${lasting.label()}", "Remembered from navigation: ${lasting.label()}"))
+            return true
         }
         patrols.add(patrol, now)
         engine.alreadyTold(fix, patrol.toCamera())
@@ -1047,6 +1058,7 @@ class WatchService : LifecycleService() {
         const val ACTION_SAVE_DASHCAM = "save_dashcam"
         private const val ACTION_HIDE = "hide"
         private const val EXTRA_CAMERA = "camera"
+        private const val SOURCE_APP = "app"
         private const val TAG = "RadarWatch"
         private const val CHANNEL_STATUS = "status"
         private const val CHANNEL_ALERT = "alert"

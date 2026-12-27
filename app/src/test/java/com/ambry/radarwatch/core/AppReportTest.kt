@@ -70,4 +70,14 @@ class AppReportTest {
         assertEquals(1_609.3, reportMeters("Police, 1 mile")!!, 0.1)
         assertNull("minutes are not a distance", reportMeters("Police 5 min"))
     }
+
+    @Test
+    fun `only what stands there for good is remembered`() {
+        assertEquals(CameraKind.REPORTED, lastingCamera("Radar, 300 m"))
+        assertEquals(CameraKind.REPORTED, lastingCamera("Speed camera ahead, 300 m"))
+        assertEquals(CameraKind.SECTION, lastingCamera("Úsekové měření, 300 m"))
+        assertEquals(CameraKind.SECTION, lastingCamera("Average speed camera, 300 m"))
+        for (passing in listOf("Policie, 300 m", "Mobilní radar, 300 m", "Speed trap, 300 m", "Měření rychlosti, 300 m", "Hlídka s radarem, 300 m")) assertEquals(passing, null, lastingCamera(passing))
+        assertTrue(isEnforcementReport("Úsekové měření, 300 m"))
+    }
 }

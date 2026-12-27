@@ -22,7 +22,10 @@ class WifiMonitor(private val onHit: (maker: String, mac: String, rssi: Int?) ->
                     when (line) {
                         "READY" -> Log.i(TAG, "Wi-Fi monitor running")
                         "UNSUPPORTED" -> onUnsupported()
-                        else -> if ("bad-fcs" !in line) RadioSignatures.matchFrame(line)?.let { (maker, mac) -> onHit(maker, mac, RadioSignatures.frameStrength(line)) }
+                        else -> RadioSignatures.matchFrame(line)?.let { (maker, mac) ->
+                            // At the edge of the range frames come damaged. Without a strength one is not enough: the same address must come twice.
+                            onHit(maker, mac, RadioSignatures.frameStrength(line).takeIf { "bad-fcs" !in line })
+                        }
                     }
                 }
             } catch (e: IOException) {

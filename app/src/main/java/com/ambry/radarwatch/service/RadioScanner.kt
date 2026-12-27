@@ -11,8 +11,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -21,7 +19,9 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ambry.radarwatch.core.RadioSignatures
+import com.ambry.radarwatch.core.SweepReader
 import java.io.IOException
+import kotlin.concurrent.thread
 
 /** Listens for Wi-Fi and Bluetooth LE transmitters of enforcement equipment while driving. */
 @SuppressLint("MissingPermission") // The service starts this only after checking the permissions.
@@ -31,6 +31,7 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var rootScanner: Process? = null
+    private var ticks = 0
 
     private val bleCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -55,8 +56,8 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
     private val wifiTick = object : Runnable {
         @Suppress("DEPRECATION") // No replacement exists; Android just limits how often it works.
         override fun run() {
-            if (!scanAsRoot()) wifi.startScan()
-            handler.postDelayed(this, if (rootScanner != null && !onWifi()) ROOT_PERIOD_MS else WIFI_PERIOD_MS)
+            if (!scanAsRoot(full = ticks++ % SWEEPS == 0)) wifi.startScan()
+            handler.postDelayed(this, if (rootScanner != null) ROOT_PERIOD_MS else WIFI_PERIOD_MS)
         }
     }
 
@@ -79,11 +80,6 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         .apply { if (adapter.isLeExtendedAdvertisingSupported) setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED) }
         .build()
 
-    /** Scanning takes the radio away from the hotspot, which the link and the live patrols come through. */
-    private fun onWifi(): Boolean = context.getSystemService(ConnectivityManager::class.java).run {
-        getNetworkCapabilities(activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-    }
-
     private fun stopBle() {
         if (bluetooth?.isEnabled == true) bluetooth.bluetoothLeScanner?.stopScan(bleCallback)
     }
@@ -92,7 +88,8 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         if (running) return
         running = true
         // Older versions have no such command, and nobody would notice that it fails.
-        if (asRoot && Build.VERSION.SDK_INT >= 30) rootScanner = RootOps.openWifiScanner()
+        if (asRoot && Build.VERSION.SDK_INT >= 30) rootScanner = RootOps.openWifiScanner()?.also(::readSweeps)
+        Log.i(TAG, "Bluetooth long range: ${bluetooth?.isEnabled == true && bluetooth.isLeCodedPhySupported}")
         ContextCompat.registerReceiver(
             context, wifiReceiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
             ContextCompat.RECEIVER_EXPORTED,
@@ -121,10 +118,22 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         if (Build.VERSION.SDK_INT < 33) null
         else listOf(0x01, 0x02, 0x03, 0x08, 0x09, 0x16, 0xFF).map { ScanFilter.Builder().setAdvertisingDataTypeWithData(it, byteArrayOf(0), byteArrayOf(0)).build() }
 
-    private fun scanAsRoot(): Boolean {
+    private fun readSweeps(shell: Process) {
+        thread(name = "wifi-sweeps") {
+            val reader = SweepReader()
+            try {
+                shell.inputStream.bufferedReader().forEachLine { line -> reader.onLine(line)?.let { check(it.mac, it.name, it.rssi) } }
+            } catch (e: IOException) {
+                Log.i(TAG, "Wi-Fi sweeps ended: ${e.message}")
+            }
+        }
+    }
+
+    /** A [full] scan covers all channels and goes to the list of the system, a quick sweep comes to [readSweeps]. */
+    private fun scanAsRoot(full: Boolean): Boolean {
         val shell = rootScanner ?: return false
         return try {
-            shell.outputStream.write('\n'.code)
+            shell.outputStream.write((if (full) "full\n" else "near\n").toByteArray())
             shell.outputStream.flush()
             true
         } catch (e: IOException) {
@@ -134,14 +143,16 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         }
     }
 
-    private fun check(mac: String, name: String?, rssi: Int) {
+    private fun check(mac: String, name: String?, rssi: Int?) {
         RadioSignatures.match(mac, name)?.let { onHit(it, mac, rssi) }
     }
 
     private companion object {
         const val TAG = "RadarWatch"
-        /** Root is not held back by the system; one scan takes about four seconds. */
-        const val ROOT_PERIOD_MS = 5_000L
+        /** Root is not held back by the system. */
+        const val ROOT_PERIOD_MS = 2_000L
+        /** Every so many quick sweeps comes a full scan, which takes about four seconds and the hotspot suffers from it. */
+        const val SWEEPS = 5
         const val WIFI_PERIOD_MS = 10_000L
         const val FRESH_US = 8_000_000L
         const val BLE_PERIOD_MS = 5 * 60_000L

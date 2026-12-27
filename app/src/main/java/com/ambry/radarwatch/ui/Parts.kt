@@ -101,7 +101,8 @@ internal fun BigButton(text: String, color: Color, modifier: Modifier = Modifier
             contentPadding = PaddingValues(horizontal = 8.dp),
     ) {
         if (icon != null) KindGlyph(icon, 22.dp, if (enabled) SignWhite else Muted, if (enabled) color else Verge, Modifier.padding(end = 7.dp))
-        Text(text, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // One word cannot wrap, so beside a picture it must be smaller.
+        Text(text, fontSize = if (icon != null && ' ' !in text) 15.sp else 17.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
