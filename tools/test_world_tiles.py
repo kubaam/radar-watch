@@ -1,6 +1,6 @@
 """python tools/test_world_tiles.py"""
 
-from world_tiles import split, tile
+from world_tiles import sections_of_ways, split, tile
 
 
 def node(id_: int, lat: float, lon: float, **tags: str) -> dict:
@@ -27,4 +27,30 @@ assert len(elements["relation", 9]["members"]) == 2
 section = {**relation, "members": [{"type": "node", "ref": 2, "role": "from"}, {"type": "node", "ref": 1, "role": "to"}]}
 tiles = split([camera], [section, start])
 assert "tags" not in next(e for e in tiles[50, 15] if e["id"] == 1), "the camera must not be counted in two tiles"
+
+
+def way(id_: int, nodes: list[int], **tags: str) -> dict:
+    return {"type": "way", "id": id_, "nodes": nodes, "geometry": [{"lat": 50 + n / 1000, "lon": 14.4} for n in nodes], "tags": tags}
+
+
+def ends(relation: dict, *ways: dict) -> set[tuple[int, int]]:
+    return {(e["members"][0]["ref"], e["members"][1]["ref"]) for e in sections_of_ways([relation], list(ways)) if e["type"] == "relation"}
+
+
+drawn = {
+    "type": "relation", "id": 7, "tags": {"type": "enforcement", "enforcement": "average_speed"},
+    "members": [{"type": "way", "ref": 1, "role": "section"}, {"type": "way", "ref": 2, "role": ""}],
+}
+assert ends(drawn, way(1, [10, 11, 15]), way(2, [20, 15])) == {(10, 20), (20, 10)}, "either way may be measured"
+assert ends(drawn, way(1, [10, 15], oneway="yes"), way(2, [15, 20], highway="motorway")) == {(10, 20)}
+assert ends(drawn, way(1, [10, 20], oneway="yes"), way(2, [40, 30], oneway="yes")) == {(10, 20), (40, 30)}, "both carriageways"
+assert ends(drawn, way(1, [10, 11]), way(2, [11, 12])) == {(10, 12), (12, 10)}
+assert ends(drawn, way(1, [10, 11])) == set(), "too short to be a section"
+complete = {**drawn, "members": drawn["members"] + [{"type": "node", "ref": 10, "role": "from"}, {"type": "node", "ref": 20, "role": "to"}]}
+assert ends(complete, way(1, [10, 20])) == set(), "its ends are known already"
+
+found = sections_of_ways([drawn], [way(1, [10, 15], maxspeed="70"), way(2, [15, 20], maxspeed="70")])
+assert len({e["id"] for e in found if e["type"] == "relation"}) == 2
+assert {e["tags"]["maxspeed"] for e in found if e["type"] == "relation"} == {"70"}, "the limit of the road"
+assert {e["type"] for e in split([], found)[50, 10]} == {"node", "relation"}
 print("OK")
