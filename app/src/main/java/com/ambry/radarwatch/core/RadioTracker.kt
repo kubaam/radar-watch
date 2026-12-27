@@ -4,8 +4,8 @@ package com.ambry.radarwatch.core
 enum class RadioNews { FOUND, CLOSE }
 
 /**
- * Follows every transmitter by its strength. One weak sighting may be a garbled address, so it takes two, or a strong
- * one. A transmitter that goes along with the car for minutes is the driver's own or in the next car and falls silent.
+ * Follows every transmitter by its strength. A captured frame may carry a garbled address, so a weak one has
+ * to come twice. A transmitter that goes along with the car for minutes is the driver's own or in the next car and falls silent.
  */
 class RadioTracker {
     private class Track(var lastMs: Long, val firstMs: Long) {
@@ -15,8 +15,8 @@ class RadioTracker {
 
     private val tracks = HashMap<String, Track>()
 
-    /** [rssi] is null when the source does not tell it. */
-    fun onSighting(mac: String, rssi: Int?, nowMs: Long): RadioNews? {
+    /** [rssi] is null when the source does not tell it. [checked] sightings come from the radio free of errors. */
+    fun onSighting(mac: String, rssi: Int?, nowMs: Long, checked: Boolean = false): RadioNews? {
         tracks.values.removeAll { nowMs - it.lastMs > FORGET_MS }
         val track = tracks.getOrPut(mac) { Track(nowMs - MIN_GAP_MS, nowMs) }
         val separate = nowMs - track.lastMs >= MIN_GAP_MS
@@ -27,7 +27,7 @@ class RadioTracker {
         if (nowMs - track.firstMs > COMPANION_MS) return null
         val news = when {
             rssi != null && rssi >= CLOSE_DBM -> RadioNews.CLOSE
-            track.sightings >= 2 -> RadioNews.FOUND
+            checked || track.sightings >= 2 -> RadioNews.FOUND
             else -> return null
         }
         val told = track.told

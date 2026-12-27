@@ -34,8 +34,8 @@ echo 4 > $MODE && ip link set wlan0 up || { echo UNSUPPORTED; exit 1; }
 echo READY
 
 while :; do
-    for channel in 1 6 11 36 44 3 8 13 40 48 149; do
-        iw dev wlan0 set channel $channel 2>/dev/null && sleep 0.4
+    for channel in 1 6 11 36 44 1 6 11 3 8 13 1 6 11 40 48 149; do # The usual 2.4 GHz channels reach farthest.
+        iw dev wlan0 set channel $channel 2>/dev/null && sleep 0.25
     done
 done &
 hopper=$!

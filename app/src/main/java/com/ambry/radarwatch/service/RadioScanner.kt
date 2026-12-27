@@ -1,6 +1,7 @@
 package com.ambry.radarwatch.service
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -33,7 +34,8 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
 
     private val bleCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            check(result.device.address, result.scanRecord?.deviceName, result.rssi)
+            val record = result.scanRecord ?: return
+            RadioSignatures.matchBroadcast(result.device.address, record.deviceName, record.bytes)?.let { onHit(it.maker, it.id, result.rssi) }
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -63,12 +65,19 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         override fun run() {
             stopBle()
             if (bluetooth?.isEnabled == true) {
-                val settings = ScanSettings.Builder().setScanMode(if (rootScanner != null) ScanSettings.SCAN_MODE_LOW_LATENCY else ScanSettings.SCAN_MODE_BALANCED).build()
-                bluetooth.bluetoothLeScanner?.startScan(anyDevice(), settings, bleCallback)
+                bluetooth.bluetoothLeScanner?.startScan(anyDevice(), farthest(bluetooth), bleCallback)
             }
             handler.postDelayed(this, BLE_PERIOD_MS)
         }
     }
+
+    /** Reports every weak broadcast at once. The coded kind of Bluetooth reaches about four times as far as the usual one. */
+    private fun farthest(adapter: BluetoothAdapter): ScanSettings = ScanSettings.Builder()
+        .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+        .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+        .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
+        .apply { if (adapter.isLeExtendedAdvertisingSupported) setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED) }
+        .build()
 
     /** Scanning takes the radio away from the hotspot, which the link and the live patrols come through. */
     private fun onWifi(): Boolean = context.getSystemService(ConnectivityManager::class.java).run {
@@ -105,12 +114,12 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
 
     /**
      * Android pauses unfiltered scans while the screen is off, so ask for the data types that
-     * practically every device broadcasts: flags, names and manufacturer data. The zero mask accepts
+     * practically every device broadcasts: flags, services, names and manufacturer data. The zero mask accepts
      * any content; a filter with the type alone counts as unfiltered.
      */
     private fun anyDevice(): List<ScanFilter>? =
         if (Build.VERSION.SDK_INT < 33) null
-        else listOf(0x01, 0x08, 0x09, 0xFF).map { ScanFilter.Builder().setAdvertisingDataTypeWithData(it, byteArrayOf(0), byteArrayOf(0)).build() }
+        else listOf(0x01, 0x02, 0x03, 0x08, 0x09, 0x16, 0xFF).map { ScanFilter.Builder().setAdvertisingDataTypeWithData(it, byteArrayOf(0), byteArrayOf(0)).build() }
 
     private fun scanAsRoot(): Boolean {
         val shell = rootScanner ?: return false

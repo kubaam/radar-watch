@@ -258,9 +258,9 @@ class WatchService : LifecycleService() {
             // The other phone has the car radio, the dash phone always speaks for itself.
             ownSpeaker = { settings.linkAddress.isNotEmpty() },
         ) { settings.sound }
-        radio = RadioScanner(this) { maker, mac, rssi -> worker.post { onRadioHit(maker, mac, rssi) } }
+        radio = RadioScanner(this) { maker, id, rssi -> worker.post { onRadioHit(maker, id, rssi, checked = true) } }
         monitor = WifiMonitor(
-            onHit = { maker, mac, rssi -> worker.post { onRadioHit(maker, mac, rssi) } },
+            onHit = { maker, mac, rssi -> worker.post { onRadioHit(maker, mac, rssi, checked = false) } },
             onUnsupported = { worker.post { settings.monitor = false; event(tr("Čip Wi‑Fi neumí zachytávat veškerý provoz", "The Wi‑Fi chip cannot capture all traffic")) } },
         )
         limits = RoadLimits(roadsOf(this))
@@ -767,18 +767,27 @@ class WatchService : LifecycleService() {
         }
     }
 
-    private fun onRadioHit(maker: String, mac: String, rssi: Int?) {
+    private fun onRadioHit(maker: String, id: String, rssi: Int?, checked: Boolean) {
         if (mode != Mode.DRIVING) return
-        val news = transmitters.onSighting(mac, rssi, SystemClock.elapsedRealtime()) ?: return
+        val news = transmitters.onSighting(id, rssi, SystemClock.elapsedRealtime(), checked) ?: return
         val police = RadioSignatures.isPolice(maker)
         val strength = rssi?.let { " $it dBm" }.orEmpty()
-        event(tr("Vysílač $maker v dosahu ($mac$strength)", "$maker transmitter in range ($mac$strength)"))
+        event(tr("Vysílač $maker v dosahu ($id$strength)", "$maker transmitter in range ($id$strength)"))
+        if (police) markPatrolHere()
         announcer.say(if (police) Tone.PATROL else Tone.NOTICE, R.raw.v_radio)
         val text = when (news) {
             RadioNews.CLOSE -> tr("Technika $maker vysílá hned vedle", "$maker equipment is transmitting right here")
             RadioNews.FOUND -> tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range")
         }
         notifyAlert(ID_RADIO, text, if (police) confirmPatrol() else null)
+    }
+
+    /** Only on the map of this phone. Telling the group stays up to the driver, who sees whose equipment it is. */
+    private fun markPatrolHere() {
+        val fix = lastFix?.takeIf { SystemClock.elapsedRealtime() - lastFixAt <= REPORT_MAX_AGE_MS } ?: return
+        val patrol = Patrol(CameraKind.PATROL, fix.lat, fix.lon, System.currentTimeMillis())
+        patrols.add(patrol, patrol.atMs)
+        engine.alreadyTold(fix, patrol.toCamera())
     }
 
     private fun onSign() {

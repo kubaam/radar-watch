@@ -54,7 +54,7 @@ Then allow location all the time and tap “Start watching”. Both files share 
 | Driver group (optional) | Patrols and cameras just reported by somebody with the same code, valid for an hour | As good as the members |
 | Navigation apps (optional) | Patrol warnings from Waze, Google Maps, Mapy.com, Radarbot, Sygic, TomTom AmiGO, Yanosik, Flitsmeister, Blitzer.de, Coyote, Yandex and others, in fifteen languages, read from notifications or from the screen (full APK only) | Not verified with the real apps |
 | Rear camera (optional) | Czech speed check signs, read on the device | Extra, needs a phone mount |
-| Wi‑Fi and Bluetooth | Transmitters of Jenoptik, Camea, Vitronic, Gatsometer, Sensys, Axon and others by MAC address and signal strength | Catches few |
+| Wi‑Fi and Bluetooth | Transmitters of Jenoptik, Camea, Vitronic, Gatsometer, Sensys, Axon and others by MAC address and signal strength. Axon body cameras by what they broadcast, even when their address changes (signatures from [RF Sentinel](https://github.com/CIS-C0/RFSentinel) and [all-cameras-are-beacons](https://github.com/soyboi1312/all-cameras-are-beacons)). Tens of metres | Catches few |
 
 No phone can detect the radar beam (24 and 34 GHz) or a laser; it has no receiver for them. The app does not download data from Waze or Blitzer.de: the first refuses it and the terms of the second forbid it.
 

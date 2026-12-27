@@ -41,6 +41,47 @@ class RadioTest {
         assertEquals("met again later", RadioNews.CLOSE, tracker.onSighting("a", -50, 1_300_000))
     }
 
+    private fun part(type: Int, vararg data: Int) = byteArrayOf((data.size + 1).toByte(), type.toByte()) + data.map { it.toByte() }
+
+    private fun text(value: String) = value.map { it.code }.toIntArray()
+
+    private val anyMac = "7A:12:34:56:78:9A"
+
+    @Test
+    fun `an error-free sighting counts at once, however weak`() {
+        assertEquals(RadioNews.FOUND, tracker.onSighting("a", -101, 0, checked = true))
+        assertNull(tracker.onSighting("a", -99, 5_000, checked = true))
+    }
+
+    @Test
+    fun `body cameras are known by what they send`() {
+        val flags = part(0x01, 0x06)
+        val serial = flags + part(0xFF, 0x4D, 0x03, 0x02, *text("X60A1234B"))
+        assertEquals(Transmitter("Axon", "X60A1234B"), RadioSignatures.matchBroadcast(anyMac, null, serial))
+        assertEquals("Axon", RadioSignatures.matchBroadcast(anyMac, null, flags + part(0x16, 0x6B, 0xFE, 1, 2))?.maker)
+        assertEquals("Axon", RadioSignatures.matchBroadcast(anyMac, null, flags + part(0x03, 0x0F, 0x18, 0x81, 0xFC))?.maker)
+        assertEquals("Axon", RadioSignatures.matchBroadcast(anyMac, null, part(0x21, *IntArray(16), *text("BWCDEVICE")))?.maker)
+        assertEquals("Motorola Solutions", RadioSignatures.matchBroadcast(anyMac, null, part(0xFF, 0xEC, 0x04, 1))?.maker)
+        assertFalse(RadioSignatures.isPolice("Motorola Solutions"))
+    }
+
+    @Test
+    fun `ordinary and broken broadcasts are ignored`() {
+        assertNull("Apple", RadioSignatures.matchBroadcast(anyMac, "iPhone", part(0x01, 0x06) + part(0xFF, 0x4C, 0x00, 0x10, 0x05)))
+        assertNull("no serial number", RadioSignatures.matchBroadcast(anyMac, null, part(0xFF, 0x4D, 0x03, 0x02, 1, 2, 3)))
+        for (broken in listOf(byteArrayOf(), byteArrayOf(5), byteArrayOf(30, 0xFF.toByte(), 1), part(0xFF, 1), part(0x16, 1), ByteArray(62))) {
+            assertNull(RadioSignatures.matchBroadcast(anyMac, null, broken))
+        }
+    }
+
+    @Test
+    fun `networks of body cameras are known by name`() {
+        assertEquals("Axon", RadioSignatures.match("02:00:00:00:00:00", "AB3-X60A1234"))
+        assertEquals("Axon", RadioSignatures.match("02:00:00:00:00:00", "AXON-1234"))
+        assertNull(RadioSignatures.match("02:00:00:00:00:00", "LAB3-guest"))
+        assertTrue(Regex(RadioSignatures.framePattern, RegexOption.IGNORE_CASE).containsMatchIn("Beacon (AB3-X60A1234) [6.0 Mbit]"))
+    }
+
     @Test
     fun `makers are found by address and by name`() {
         assertEquals("Axon", RadioSignatures.match("00:25:df:12:34:56", null))

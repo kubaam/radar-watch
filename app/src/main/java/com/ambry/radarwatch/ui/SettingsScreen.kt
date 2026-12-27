@@ -281,7 +281,7 @@ private fun SourcesCard(options: Options, state: WatchState, rootBusy: Boolean, 
         if (state.signCameraOn) tr("Kamera právě sleduje silnici", "The camera is watching the road") else tr("Telefon v držáku, zadní kamera na silnici. Víc hřeje.", "Phone in a mount, rear camera facing the road. Runs warmer. Czech signs only."),
         options.signs, true, actions.setSigns,
     )
-    Option(tr("Hledat vysílače techniky", "Look for equipment transmitters"), tr("Wi‑Fi a Bluetooth výrobců radarů. Zachytí málokterý.", "Wi‑Fi and Bluetooth of camera makers. Catches few."), options.radio, true, actions.setRadio)
+    Option(tr("Hledat vysílače techniky", "Look for equipment transmitters"), tr("Tělové kamery policie a radary přes Bluetooth a Wi‑Fi, na desítky metrů. Zachytí málokterý.", "Police body cameras and speed cameras over Bluetooth and Wi‑Fi, within tens of metres. Catches few."), options.radio, true, actions.setRadio)
     Option(
         tr("Využít root", "Use root"), if (rootBusy) tr("Nastavuji…", "Setting up…") else tr("Hlídací proces oživí aplikaci, hledání Wi‑Fi bez omezení", "A watchdog revives the app, Wi‑Fi scans without limits"),
         options.root, !rootBusy, actions.setRoot,

@@ -1,5 +1,8 @@
 package com.ambry.radarwatch.core
 
+/** [id] stays the same while the address changes, when the broadcast tells it. */
+data class Transmitter(val maker: String, val id: String)
+
 /** Matches Wi-Fi and Bluetooth transmitters against makers of speed-enforcement and police equipment. */
 object RadioSignatures {
     /** MAC prefixes from the IEEE registry (standards-oui.ieee.org), read 2026-12-23. Only makers of nothing else. */
@@ -38,7 +41,7 @@ object RadioSignatures {
 
     /** Extended regular expression for grep that lets through every frame worth looking at. */
     val framePattern: String =
-        prefixes.keys.joinToString("|") { it.chunked(2).joinToString(":") } + "|\\((" + NAMES.replace("\\d", "[0-9]") + ")"
+        prefixes.keys.joinToString("|") { it.chunked(2).joinToString(":") } + "|\\((" + NAMES.replace("\\d", "[0-9]") + "|axon-|ab[234]-)"
 
     /** Finds a maker in one line of `tcpdump -e` output, returning it with the transmitter's address. */
     fun matchFrame(line: String): Pair<String, String>? {
@@ -53,9 +56,53 @@ object RadioSignatures {
     /** Signal strength in one line of `tcpdump -e` output. */
     fun frameStrength(line: String): Int? = strength.find(line)?.groupValues?.get(1)?.toInt()
 
+    /**
+     * Reads one Bluetooth LE broadcast. Body cameras change their address, but not what they send, so the content goes
+     * first. The numbers are those of the Bluetooth SIG registry; the forms were seen in the field by the projects
+     * RF Sentinel and all-cameras-are-beacons.
+     */
+    fun matchBroadcast(mac: String, name: String?, record: ByteArray): Transmitter? {
+        var serial: String? = null
+        var maker: String? = if (AXON_TAG in String(record, Charsets.ISO_8859_1)) AXON else null
+        var at = 0
+        while (at + 1 < record.size) {
+            val length = record[at].toInt() and 0xFF
+            if (length == 0 || at + length >= record.size) break
+            val type = record[at + 1].toInt() and 0xFF
+            val data = record.copyOfRange(at + 2, at + 1 + length)
+            when (type) {
+                0xFF -> if (data.size >= 2) when (data.number(0)) {
+                    0x034D -> AXON_SERIAL.matchEntire(String(data, 2, data.size - 2, Charsets.ISO_8859_1).take(10))?.let {
+                        maker = AXON
+                        serial = it.groupValues[1]
+                    }
+                    0x04EC -> maker = maker ?: MOTOROLA
+                }
+                0x02, 0x03 -> for (i in 0 until data.size - 1 step 2) maker = maker ?: services[data.number(i)]
+                0x16 -> if (data.size >= 2) maker = maker ?: services[data.number(0)]
+            }
+            at += length + 1
+        }
+        val found = maker ?: match(mac, name) ?: return null
+        return Transmitter(found, serial ?: mac)
+    }
+
+    private fun ByteArray.number(at: Int): Int = (this[at].toInt() and 0xFF) or ((this[at + 1].toInt() and 0xFF) shl 8)
+
+    private const val AXON = "Axon"
+    private const val AXON_TAG = "BWCDEVICE"
+    private val AXON_SERIAL = Regex("\u0002([0-9A-Z]{9})")
+
+    /** Also makes radios for shops and factories, so it does not mean the police. */
+    private const val MOTOROLA = "Motorola Solutions"
+    private val services = mapOf(0xFC81 to AXON, 0xFE6B to AXON, 0xFE6C to AXON, 0xFD8E to MOTOROLA, 0xFE04 to MOTOROLA)
+
+    /** Networks that Axon cameras open for pairing with a phone. */
+    private val axonNetwork = Regex("(?:AXON|AB[234])-.+")
+
     fun match(mac: String, broadcastName: String?): String? {
         val hex = mac.filter { it.isLetterOrDigit() }.uppercase()
         prefixes.entries.firstOrNull { hex.startsWith(it.key) }?.let { return it.value }
-        return broadcastName?.let { name.find(it)?.value }
+        return broadcastName?.let { if (axonNetwork.matches(it)) AXON else name.find(it)?.value }
     }
 }
