@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,6 +38,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -490,7 +492,7 @@ private fun LogSending(phone: PhoneActions) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Labeled(
             tr("Odesílat na GitHub", "Send to GitHub"),
-            if (sends) status ?: tr("Odešle se, jakmile bude internet", "It is sent as soon as there is internet")
+            if (status != null || sends) status ?: tr("Odešle se, jakmile bude internet", "It is sent as soon as there is internet")
             else tr("Do soukromého repozitáře radar-watch-logs, jen s klíčem k němu. V záznamu jsou i zařízení kolem vás.", "To the private repository radar-watch-logs, only with a key to it. The log includes devices around you."),
             Modifier.weight(1f),
         )
@@ -498,7 +500,7 @@ private fun LogSending(phone: PhoneActions) {
             Text(if (sends) tr("Vypnout", "Turn off") else tr("Zadat klíč", "Enter a key"), color = SignWhite)
         }
     }
-    if (asks) LogKeyDialog({ phone.setLogKey(it); sends = true; asks = false }) { asks = false }
+    if (asks) LogKeyDialog({ phone.setLogKey(it); sends = phone.sendsLog(); asks = false }) { asks = false }
 }
 
 @Composable
@@ -507,7 +509,7 @@ private fun LogKeyDialog(onKey: (String) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("Klíč z GitHubu", "Key from GitHub")) },
-        text = { OutlinedTextField(key, { key = it.trim() }, singleLine = true, visualTransformation = PasswordVisualTransformation(), label = { Text("github_pat_…") }) },
+        text = { OutlinedTextField(key, { key = it.trim() }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), label = { Text("github_pat_…") }) },
         confirmButton = { TextButton({ onKey(key) }, enabled = LogUploader.isToken(key)) { Text(tr("Uložit", "Save")) } },
         dismissButton = { TextButton(onDismiss) { Text(tr("Zrušit", "Cancel")) } },
     )

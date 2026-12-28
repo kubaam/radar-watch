@@ -491,6 +491,7 @@ class MainActivity : ComponentActivity() {
         visible = true
         refresh()
         AppUpdater.run(this)
+        LogUploader.run(this)
         if (linked) LinkService.start(this)
         if (controller) return
         // Also brings back a service that was killed, and lets it use the camera again.

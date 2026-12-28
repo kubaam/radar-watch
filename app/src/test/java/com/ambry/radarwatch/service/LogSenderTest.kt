@@ -15,25 +15,29 @@ class LogSenderTest {
 
     private val stored = linkedMapOf<String, String>()
     private var offline = false
+    private var answerLost = false
     private val own by lazy { folder.newFolder("own") }
     private val dash by lazy { folder.newFolder("dash") }
     private val log by lazy { File(own, "log_20261228.txt") }
 
-    /** A new one each time, as after a restart of the app. */
+    /** A new one each time, as after a restart of the app. GitHub refuses to overwrite a file, which counts as stored. */
     private fun send() = LogSender(mapOf("POCO" to own, "dash" to dash), File(folder.root, "sent")) { path, bytes ->
         if (offline) throw IOException("offline")
-        stored[path] = String(bytes)
+        stored.putIfAbsent(path, String(bytes))
+        if (answerLost) throw IOException("timeout")
     }.send()
+
+    /** The text of each log as it can be put together from the pieces. */
+    private fun texts() = stored.toSortedMap().entries.groupBy({ it.key.substringBeforeLast('/') }, { it.value }).values.map { it.joinToString("") }
 
     @Test fun `only what was added is sent`() {
         log.writeText("one\n")
-        send()
-        send()
+        assertEquals(setOf("POCO"), send())
+        assertEquals(emptySet<String>(), send())
         log.appendText("two\n")
         send()
-        assertEquals(
-            mapOf("POCO/log_20261228/00000000-00000004.txt" to "one\n", "POCO/log_20261228/00000004-00000008.txt" to "two\n"), stored,
-        )
+        assertEquals(listOf("one\n", "two\n"), stored.values.toList())
+        assertTrue(stored.keys.all { it.matches(Regex("POCO/log_20261228-[0-9a-f]{8}/\\d{8}-\\d{8}\\.txt")) })
     }
 
     @Test fun `nothing is lost without internet`() {
@@ -43,7 +47,17 @@ class LogSenderTest {
         log.appendText("two\n")
         offline = false
         send()
-        assertEquals("one\ntwo\n", stored.values.joinToString(""))
+        assertEquals(listOf("one\ntwo\n"), texts())
+    }
+
+    @Test fun `nothing is stored twice when the answer gets lost`() {
+        log.writeText("one\n")
+        answerLost = true
+        assertThrows(IOException::class.java) { send() }
+        log.appendText("two\n")
+        answerLost = false
+        send()
+        assertEquals(listOf("one\ntwo\n"), texts())
     }
 
     @Test fun `a long log goes in pieces`() {
@@ -51,16 +65,18 @@ class LogSenderTest {
         log.writeText(text)
         send()
         assertEquals(2, stored.size)
-        assertEquals(text, stored.toSortedMap().values.joinToString(""))
+        assertEquals(listOf(text), texts())
     }
 
-    @Test fun `the log of another dash phone starts again`() {
+    @Test fun `the log of another dash phone is a different one, also when it is longer`() {
         val received = File(dash, "log_20261228.txt")
-        received.writeText("a long log of the first phone\n")
+        val first = "first\n" + "a".repeat(LogSender.MAX_PIECE) + "\n"
+        val second = "second\n" + "b".repeat(LogSender.MAX_PIECE + 100) + "\n"
+        received.writeText(first)
         send()
-        received.writeText("second\n")
+        received.writeText(second)
         send()
-        assertEquals("second\n", stored["dash/log_20261228/00000000-00000007.txt"])
+        assertEquals(setOf(first, second), texts().toSet())
     }
 
     @Test fun `only text that can be a key is taken`() {

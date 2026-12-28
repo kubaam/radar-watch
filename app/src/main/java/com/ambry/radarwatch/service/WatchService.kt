@@ -596,7 +596,7 @@ class WatchService : LifecycleService() {
         publish()
         // The phone falls asleep soon and may have no internet until the next ride.
         AppUpdater.run(this)
-        LogUploader.run(this)
+        LogUploader.run(this, force = true)
     }
 
     private fun gpsEnabled(): Boolean = locations.isProviderEnabled(LocationManager.GPS_PROVIDER)

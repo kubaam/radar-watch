@@ -46,6 +46,9 @@ object DebugLog {
         writer.execute { write(at, text) }
     }
 
+    /** Waits until everything added so far is in the file. */
+    fun flush() = writer.submit {}.get()
+
     @Synchronized
     private fun write(at: Date, text: String) {
         val folder = dir ?: return
