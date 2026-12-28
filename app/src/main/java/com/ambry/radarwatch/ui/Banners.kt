@@ -9,6 +9,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ambry.radarwatch.core.Banner
@@ -64,14 +67,20 @@ private fun BannerCard(banner: Banner) {
             .border(2.dp, if (banner.urgent) SignWhite else WorkAmber, shape).padding(horizontal = 14.dp, vertical = 12.dp),
         Arrangement.spacedBy(10.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            val kind = banner.kind
-            if (kind != null) KindIcon(kind, 52.dp) else Icon(Icons.Filled.Warning, null, Modifier.size(44.dp), if (banner.urgent) SignWhite else WorkAmber)
-            Column(Modifier.weight(1f)) {
-                Text(banner.title, color = SignWhite, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (banner.text.isNotEmpty()) Text(banner.text, color = SignWhite, fontSize = 16.sp, lineHeight = 21.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        BoxWithConstraints {
+            // Beside the signs would be room for a few letters only, in split screen for example.
+            if (maxWidth < 260.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { BannerSign(banner, 38.dp); BannerLimit(banner, 38.dp) }
+                    BannerWords(banner, 18.sp, 14.sp)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BannerSign(banner, 52.dp)
+                    BannerWords(banner, 22.sp, 16.sp, Modifier.weight(1f))
+                    BannerLimit(banner, 54.dp)
+                }
             }
-            banner.limitKph?.let { LimitSign(Units.speed(it), 54.dp) }
         }
         banner.progress?.let { percent ->
             LinearProgressIndicator(
@@ -79,5 +88,24 @@ private fun BannerCard(banner: Banner) {
                 color = if (banner.urgent) SignWhite else WorkAmber, trackColor = SignWhite.copy(alpha = 0.25f), gapSize = 0.dp, drawStopIndicator = {},
             )
         }
+    }
+}
+
+@Composable
+private fun BannerSign(banner: Banner, size: Dp) {
+    val kind = banner.kind
+    if (kind != null) KindIcon(kind, size) else Icon(Icons.Filled.Warning, null, Modifier.size(size * 0.85f), if (banner.urgent) SignWhite else WorkAmber)
+}
+
+@Composable
+private fun BannerLimit(banner: Banner, size: Dp) {
+    banner.limitKph?.let { LimitSign(Units.speed(it), size) }
+}
+
+@Composable
+private fun BannerWords(banner: Banner, title: TextUnit, text: TextUnit, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(banner.title, color = SignWhite, fontSize = title, lineHeight = title * 1.2f, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (banner.text.isNotEmpty()) Text(banner.text, color = SignWhite, fontSize = text, lineHeight = text * 1.3f, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }
 }

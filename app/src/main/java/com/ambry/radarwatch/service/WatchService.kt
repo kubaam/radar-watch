@@ -162,6 +162,7 @@ class WatchService : LifecycleService() {
     private var capturing = false
     private var wifiSeenAt = 0L
     private val appReports = ReportFilter()
+    private val waze by lazy { HiddenWaze(this) }
     private var lastSignAt = -SIGN_COOLDOWN_MS
     private var shownStatus: Any = ""
     private val transmitters = RadioTracker()
@@ -427,6 +428,7 @@ class WatchService : LifecycleService() {
         radio.stop()
         monitor.stop()
         roadCamera.release()
+        waze.release()
         announcer.release()
         wakeLock.release()
         WatchState.flow.update {
@@ -571,6 +573,7 @@ class WatchService : LifecycleService() {
         val signsOn = driving && settings.signs && cameraTypeGranted && unlocked && !hot
         engine.warnMeters = settings.warnMeters
         joinGroup(if (mode == Mode.DRIVING) settings.group else "")
+        waze.run(driving && unlocked && !hot && settings.display.wazeBeside && HiddenWaze.possible(settings.root))
         val problem = when {
             !driving || !settings.dashcam -> null
             !cameraTypeGranted -> tr("Dashcam nenahrává, otevřete aplikaci a povolte kameru", "Dashcam is not recording, open the app and allow the camera")

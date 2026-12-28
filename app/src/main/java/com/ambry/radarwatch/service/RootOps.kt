@@ -93,6 +93,17 @@ object RootOps {
     fun openApp(context: Context): Boolean =
         run("am start -n " + ComponentName(context, MainActivity::class.java).flattenToString())
 
+    /** Opens another app on a display of ours, which only root may do. A locked phone would keep it asleep. */
+    fun openOnDisplay(activity: ComponentName, display: Int, unlock: Boolean): Boolean = run(
+        // An app that is slow to start may fall asleep before it is ready, the second start wakes it up.
+        (if (unlock) "wm dismiss-keyguard\n" else "") + "am start --display $display -n '${activity.flattenToString()}'\nsleep 10\n" +
+            "am start --display $display -n '${activity.flattenToString()}'",
+    )
+
+    fun pressBack(display: Int): Boolean = run("input -d $display keyevent 4")
+
+    fun stopApp(name: String): Boolean = run("am force-stop $name")
+
     fun switchLocationOn(): Boolean = run("cmd location set-location-enabled true")
 
     /** Tells the watchdog whether the user wants the service running. */

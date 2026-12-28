@@ -56,6 +56,7 @@ import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.core.OncePerDrive
 import com.ambry.radarwatch.service.Mode
 import com.ambry.radarwatch.service.AppUpdater
+import com.ambry.radarwatch.service.HiddenWaze
 import com.ambry.radarwatch.service.LinkService
 import com.ambry.radarwatch.service.LinkState
 import com.ambry.radarwatch.service.READS_OTHER_APPS
@@ -207,7 +208,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 WatchState.flow.collect { state ->
-                    if (display.wazeBeside && setOff.onState(state.mode == Mode.DRIVING, state.fix?.speedMps ?: 0.0)) openWaze()
+                    if (display.wazeBeside && !HiddenWaze.possible(settings.root) && setOff.onState(state.mode == Mode.DRIVING, state.fix?.speedMps ?: 0.0)) openWaze()
                 }
             }
         }
@@ -452,7 +453,7 @@ class MainActivity : ComponentActivity() {
     /** Waze gives its warnings only on the screen, so it has to be seen. */
     private fun openWaze() {
         if (isInMultiWindowMode || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
-        val waze = packageManager.getLaunchIntentForPackage(WAZE) ?: return
+        val waze = packageManager.getLaunchIntentForPackage(HiddenWaze.PACKAGE) ?: return
         startActivity(waze.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
     }
 
@@ -607,7 +608,6 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "RadarWatch"
 
         /** Whether the driver can see the map right now. */
-        private const val WAZE = "com.waze"
         @Volatile var visible = false
             private set
     }

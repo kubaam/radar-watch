@@ -25,6 +25,14 @@ class AppReportTest {
     }
 
     @Test
+    fun `the length of a section is not a distance to it`() {
+        assertEquals("Average speed zone in 310 m", screenReport(listOf("Average speed zone in 310 m")))
+        assertNull(screenReport(listOf("Average speed zone next 700\u00A0m")))
+        assertNull(screenReport(listOf("Úsekové měření dalších 700 m")))
+        assertEquals("Police in 300 m", screenReport(listOf("Average speed zone next 700 m", "Police in 300 m")))
+    }
+
+    @Test
     fun `every report is told once`() {
         val filter = ReportFilter()
         assertTrue(filter.isNew("Waze", "Policie, 1,2 km", 0))

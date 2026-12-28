@@ -41,6 +41,9 @@ private val POLICE_WORD = word(POLICE)
 private val SECTION_WORD = word(SECTION)
 private val FIXED_WORD = word(FIXED)
 private val PASSING_WORD = word(PASSING)
+
+/** "Average speed zone next 700 m" is how long the section is, and the driver is in it already. */
+private val SECTION_LENGTH = Regex("(?:$SECTION).*(?<!\\p{L})(?:next|for|dalších|následujících|ďalších|nasledujúcich)[\\s\u00A0]+\\d", RegexOption.IGNORE_CASE)
 private val ENFORCEMENT = word("$POLICE|$SECTION|$CAMERA")
 
 private val DISTANCE = Regex(
@@ -51,7 +54,7 @@ private val DISTANCE = Regex(
 private fun word(words: String) = Regex("(?<!\\p{L})(?:$words)(?!\\p{L})", RegexOption.IGNORE_CASE)
 
 /** Whether a notification of a navigation app warns about a patrol or a speed check. */
-fun isEnforcementReport(text: String): Boolean = ENFORCEMENT.containsMatchIn(text)
+fun isEnforcementReport(text: String): Boolean = ENFORCEMENT.containsMatchIn(text) && !SECTION_LENGTH.containsMatchIn(text)
 
 /** Navigation apps report cameras as well as patrols, and the two sound different. */
 fun isPolice(text: String): Boolean = POLICE_WORD.containsMatchIn(text)

@@ -50,6 +50,7 @@ import com.ambry.radarwatch.core.SpeedingAlarm
 import com.ambry.radarwatch.core.Turn
 import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.tr
+import com.ambry.radarwatch.service.HiddenWaze
 import com.ambry.radarwatch.service.UpdateState
 import com.ambry.radarwatch.service.WatchState
 import java.text.SimpleDateFormat
@@ -151,7 +152,7 @@ private fun LiveCard(options: Options, display: Display, state: WatchState, sour
         if (sources != null) {
             val where = if (link.controller) tr("Navigace běží v tomto telefonu, varuje dash telefon.", "The navigation runs in this phone, the dash phone warns.") else tr("Navigace musí běžet v tomto telefonu.", "The navigation must run in this phone.")
             Option(tr("Z obrazovky Waze a dalších navigací", "From the screen of Waze and other navigation"), tr("Přečte varování, když je navigace vidět. $where", "Reads warnings while the navigation is visible. $where"), sources.screen, true, phone.setScreenReports)
-            if (sources.screen) Option(tr("Waze vedle mapy", "Waze beside the map"), tr("Při rozjezdu otevře Waze v druhé půlce obrazovky", "Opens Waze in the other half of the screen when you set off"), display.wazeBeside) { phone.setDisplay(display.copy(wazeBeside = it)) }
+            if (sources.screen) Option(tr("Hlášení z Waze", "Reports from Waze"), if (HiddenWaze.possible(options.root)) tr("Při jízdě běží Waze na pozadí, není vidět", "Waze runs in the background while driving, unseen") else tr("Při rozjezdu otevře Waze v druhé půlce obrazovky", "Opens Waze in the other half of the screen when you set off"), display.wazeBeside) { phone.setDisplay(display.copy(wazeBeside = it)) }
             Option(tr("Z oznámení navigací", "From navigation notifications"), tr("Funguje i s navigací na pozadí, pokud oznámení o hlídce posílá.", "Works with the navigation in the background too, if it sends notifications about patrols."), sources.notifications, true, phone.setAppReports)
         }
         if (link.controller && state.hiddenCount == null) return@Card // The dash phone is not connected or too old for groups.

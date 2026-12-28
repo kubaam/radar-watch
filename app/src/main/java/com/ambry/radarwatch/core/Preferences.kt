@@ -44,7 +44,7 @@ data class Display(
     val fullScreen: Boolean = false,
     /** The screen does not go dark while driving. */
     val keepOn: Boolean = true,
-    /** Opens Waze in the other half of the screen when the car sets off, so that its warnings can be read. */
+    /** Runs Waze while driving to read its warnings: unseen with root, in the other half of the screen without it. */
     val wazeBeside: Boolean = false,
 ) {
     /** Everything back to where and how large it was, the rest stays. */
