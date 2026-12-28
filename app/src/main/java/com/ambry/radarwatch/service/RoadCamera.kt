@@ -5,6 +5,7 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.Range
 import android.util.Size
@@ -52,6 +53,8 @@ class RoadCamera(
     private val context: Context,
     private val owner: LifecycleOwner,
     private val storage: DashcamStorage,
+    /** No new sign can come into view, so reading would only heat the phone. Asked on another thread. */
+    private val standing: () -> Boolean,
     private val onSign: () -> Unit,
     private val onDashcamState: (DashcamState) -> Unit,
     /** Gets null when there was nothing to save or no space. */
@@ -72,7 +75,14 @@ class RoadCamera(
     private var analysis: ImageAnalysis? = null
     private var encoder: DashcamEncoder? = null
     private var recovered = false
-    private var published = false
+    @Volatile private var published = false
+    private var publishTries = 0
+
+    /** When the camera was started or the last video file was finished, whichever came later. */
+    @Volatile private var lastSegmentAt = 0L
+
+    /** The camera sends no pictures, for example because another app took it. Lasts until the next finished file. */
+    @Volatile private var stalled = false
     private var saving = false
 
     /** Minutes of a clip asked for while another one is being saved. */
@@ -117,7 +127,15 @@ class RoadCamera(
         }
         if (!published && storage.isUnlocked()) {
             published = true
-            ioExecutor.execute(storage::publishWaiting)
+            // Not forever: a file that the gallery refuses for good would be copied again and again.
+            ioExecutor.execute { published = storage.publishWaiting() || ++publishTries >= MAX_PUBLISH_TRIES }
+        }
+        if (!wanted.dashcam) stalled = false
+        if (wanted == jobs && wanted.dashcam && bound && SystemClock.elapsedRealtime() - lastSegmentAt > STALLED_MS) {
+            Log.w(TAG, "The camera sends no pictures, starting it again")
+            stalled = true
+            bound = false
+            publish()
         }
         if (wanted == jobs && (bound || !(wanted.signs || wanted.dashcam))) return
         if (wanted != jobs) previewUnsupported = false
@@ -126,10 +144,13 @@ class RoadCamera(
         provider.addListener({ if (!released) bind(provider.get()) }, mainExecutor)
     }
 
-    /** Saves the buffer together with the next few seconds. */
+    /** Saves the last minute, which includes the next few seconds. Older video would only fill the phone. */
     fun onIncident() {
         ioExecutor.execute(storage::markPending)
-        mainHandler.postDelayed({ saveClip() }, AFTER_INCIDENT_MS)
+        // Only finished files survive when the phone dies, so close the one with the impact and the one with what followed.
+        encoder?.roll {}
+        mainHandler.postDelayed({ encoder?.roll {} }, IMPACT_MS)
+        mainHandler.postDelayed({ saveClip(1) }, AFTER_INCIDENT_MS)
     }
 
     /** Saves the last [minutes], by default everything in the buffer. */
@@ -209,6 +230,7 @@ class RoadCamera(
             }
             analysis = reader
             bound = true
+            lastSegmentAt = SystemClock.elapsedRealtime()
         }
         publish()
     }
@@ -235,8 +257,11 @@ class RoadCamera(
             DashcamEncoder(
                 request.resolution, jobs.audio, storage.bufferDir,
                 rotation = { (sensorDegrees + turnedDegrees) % 360 },
-                onSegment = {
+                onSegment = { file ->
+                    lastSegmentAt = SystemClock.elapsedRealtime()
+                    stalled = false
                     ioExecutor.execute {
+                        storage.sync(file)
                         // Everything may still be needed while a clip waits to be saved.
                         if (!storage.isPending()) storage.prune(bufferMinutes)
                         mainExecutor.execute(::publish)
@@ -285,7 +310,7 @@ class RoadCamera(
 
     private fun publish() {
         if (released) return
-        val state = DashcamState(encoder != null, 0, savedCount, saving, previewUnsupported)
+        val state = DashcamState(encoder != null && !stalled, 0, savedCount, saving, previewUnsupported)
         ioExecutor.execute { onDashcamState(state.copy(bufferSeconds = storage.bufferedSeconds())) }
     }
 
@@ -300,7 +325,7 @@ class RoadCamera(
     private fun analyzeSign(frame: ImageProxy) {
         val image = frame.image
         val now = System.nanoTime() / 1_000_000
-        if (image == null || now - lastFrameMs < SIGN_FRAME_PERIOD_MS) {
+        if (image == null || now - lastFrameMs < SIGN_FRAME_PERIOD_MS || standing()) {
             frame.close()
             return
         }
@@ -316,6 +341,11 @@ class RoadCamera(
         const val SIGN_FRAME_PERIOD_MS = 300L
         const val SIGN_ZOOM = 2f
         const val AFTER_INCIDENT_MS = 15_000L
+        const val IMPACT_MS = 3_000L
+        const val MAX_PUBLISH_TRIES = 6
+
+        /** A file is finished every ten seconds, the first one a little later. */
+        const val STALLED_MS = 30_000L
         const val REBIND_AFTER_MS = 500L
     }
 }

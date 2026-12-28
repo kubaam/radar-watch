@@ -40,6 +40,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.os.HandlerCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -156,9 +157,13 @@ class WatchService : LifecycleService() {
     private var roadLimit: Int? = null
     private var loaded: List<SpeedCamera> = emptyList()
     private var loadedAt: Pair<Double, Double>? = null
-    private var lastFixAt = 0L
-    private var lastMovementAt = 0L
+    @Volatile private var lastFixAt = 0L
+    @Volatile private var lastMovementAt = 0L
     private var gpsLostSaid = true
+
+    /** Kept for a while after the last high reading, because around the limit the camera would keep starting and stopping. */
+    private var warmUntil = 0L
+    private var hotUntil = 0L
 
     /** Seen going faster than anyone walks since the last parking. */
     private var riding = false
@@ -239,6 +244,8 @@ class WatchService : LifecycleService() {
             worker.post {
                 when {
                     mode == Mode.OFF -> Unit
+                    // The link itself makes this connection again and again, also at home.
+                    intent.action == BluetoothDevice.ACTION_ACL_CONNECTED && isLinkedPhone(intent) -> Unit
                     intent.action == Intent.ACTION_POWER_DISCONNECTED -> updateScreen()
                     intent.action == Intent.ACTION_USER_UNLOCKED -> applyDetectors()
                     mode == Mode.PARKED -> enterDriving(tr("připojeno napájení nebo Bluetooth", "power or Bluetooth connected"))
@@ -247,6 +254,9 @@ class WatchService : LifecycleService() {
             }
         }
     }
+
+    private fun isLinkedPhone(intent: Intent): Boolean =
+        IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)?.address == settings.linkAddress
 
     private val tick = object : Runnable {
         override fun run() {
@@ -292,6 +302,7 @@ class WatchService : LifecycleService() {
             context = this,
             owner = this,
             storage = dashcamStorage,
+            standing = ::standing,
             onSign = { worker.post(::onSign) },
             onDashcamState = { ds ->
                 WatchState.flow.update {
@@ -414,6 +425,8 @@ class WatchService : LifecycleService() {
             settings.watching = false
             if (settings.root) Thread { RootOps.setWatched(false) }.start()
         }
+        val notifications = getSystemService(NotificationManager::class.java)
+        if (foreground) notifications.cancel(ID_NOT_WATCHING) else if (settings.watching) notifications.notify(ID_NOT_WATCHING, notWatching())
         if (!foreground || !settings.watching) {
             stopSelf()
             return START_NOT_STICKY
@@ -588,7 +601,9 @@ class WatchService : LifecycleService() {
             return
         }
         wakeLock.acquire(WAKELOCK_MS)
-        if (now - lastMovementAt > PARK_AFTER_MS) {
+        // A phone that the car has just turned on may search for its first position longer than that.
+        val coldStart = lastFix == null && now < COLD_START_MS && plugged()
+        if (now - lastMovementAt > PARK_AFTER_MS && !coldStart) {
             enterParked()
             return
         }
@@ -603,11 +618,18 @@ class WatchService : LifecycleService() {
     /** Starts or stops the camera and radio detectors to match mode, settings and temperature. */
     private fun applyDetectors() {
         val driving = mode == Mode.DRIVING && gpsEnabled()
-        val hot = Build.VERSION.SDK_INT >= 29 &&
-            getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+        val now = SystemClock.elapsedRealtime()
+        if (Build.VERSION.SDK_INT >= 29) {
+            val status = getSystemService(PowerManager::class.java).currentThermalStatus
+            if (status >= PowerManager.THERMAL_STATUS_MODERATE) warmUntil = now + COOLING_MS
+            if (status >= PowerManager.THERMAL_STATUS_SEVERE) hotUntil = now + COOLING_MS
+        }
+        // Sign reading goes first, Waze and the dashcam run as long as they can.
+        val warm = now < warmUntil
+        val hot = now < hotUntil
         // Text recognition is not available before the first unlock after a reboot.
         val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
-        val signsOn = driving && settings.signs && cameraTypeGranted && unlocked && !hot
+        val signsOn = driving && settings.signs && cameraTypeGranted && unlocked && !warm
         engine.warnMeters = settings.warnMeters
         joinGroup(if (mode == Mode.DRIVING) settings.group else "")
         val wazeOn = driving && unlocked && settings.display.wazeBeside && ScreenReportReader.isOn(this) && HiddenWaze.possible(settings.root)
@@ -644,7 +666,6 @@ class WatchService : LifecycleService() {
         val network = getSystemService(ConnectivityManager::class.java).let { it.getNetworkCapabilities(it.activeNetwork) }
         val onWifi = network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         val hotspotNear = LinkState.flow.value.connected && network?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) != true
-        val now = SystemClock.elapsedRealtime()
         // Counted from the last Wi-Fi: the hotspot may drop out for a moment in the middle of a ride.
         if (onWifi || hotspotNear) wifiSeenAt = now
         val monitorOn = driving && riding && settings.radio && settings.root && settings.monitor &&
@@ -689,6 +710,12 @@ class WatchService : LifecycleService() {
         WatchState.flow.update { it.copy(staysLit = lit) }
         // Setting off again after the screen went dark.
         if (lit && riding && settings.screen == ScreenMode.DRIVE) lightUp()
+    }
+
+    /** Only a fresh position proves it: without GPS, for example in a tunnel, the car may be moving. */
+    private fun standing(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        return lastFix != null && now - lastFixAt < STANDING_FIX_MS && now - lastMovementAt > STANDING_MS
     }
 
     private fun plugged(): Boolean =
@@ -806,13 +833,13 @@ class WatchService : LifecycleService() {
         if (!camera.kind.isTraffic) trip.onWarning(camera)
         val distance = Units.distance(alert.distance)
         val text = tr("${camera.kind.label()} za $distance", "${camera.kind.label()} in $distance") + camera.limitKph?.let { ", limit ${Units.speed(it)}" }.orEmpty()
-        event(text)
         bannerCamera = camera
         show(cameraBanner(camera.kind.label(), ahead.find { it.camera.id == camera.id } ?: CameraAhead(camera, alert.distance), lastFix?.speedKph ?: 0.0))
         if (settings.screen != ScreenMode.MANUAL) lightUp()
         val quiet = settings.quietAtLimit && camera.limitKph != null && !alert.speeding
         val urgent = !camera.kind.isTraffic && (alert.speeding || alert.stage == CameraAlert.Stage.NEAR)
         if (!quiet) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding, settings.level(AlertType.of(camera.kind)), urgent)
+        event(text) // After the voice, because the database may be busy with an update.
         if (MainActivity.visible) return // The notification would cover the sign that says the same.
         val hide = PendingIntent.getService(
             this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
@@ -1137,6 +1164,16 @@ class WatchService : LifecycleService() {
             .setAutoCancel(true)
             .setContentIntent(openApp())
 
+    /** Android refused the location, which happens after a restart or an update when it is allowed only while using the app. */
+    private fun notWatching(): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ALERT)
+            .setSmallIcon(R.drawable.ic_radar)
+            .setContentTitle(tr("Radary se nehlídají", "Not watching for cameras"))
+            .setContentText(tr("Klepněte a otevřete aplikaci, hlídání se zapne", "Tap to open the app and watching starts"))
+            .setAutoCancel(true)
+            .setContentIntent(openApp())
+            .build()
+
     private fun serviceAction(code: Int, action: String): PendingIntent =
         PendingIntent.getService(this, code, intent(this, action), PendingIntent.FLAG_IMMUTABLE)
 
@@ -1161,6 +1198,7 @@ class WatchService : LifecycleService() {
         private const val CHANNEL_ALERT = "alert"
         private const val ID_STATUS = 1
         private const val ID_ALERT = 2
+        private const val ID_NOT_WATCHING = 6
         private const val ID_BANNER = 20
         private const val TOO_FAST_COLOR = 0xFFC8102E.toInt()
 
@@ -1170,6 +1208,10 @@ class WatchService : LifecycleService() {
         private const val TICK_MS = 10_000L
         private const val TRIAL_MS = 120_000L
         private const val PARK_AFTER_MS = 5 * 60_000L
+        private const val COLD_START_MS = 15 * 60_000L
+        private const val COOLING_MS = 120_000L
+        private const val STANDING_MS = 5_000L
+        private const val STANDING_FIX_MS = 3_000L
         private const val WAKELOCK_MS = 60_000L
         private const val GPS_LOST_MS = 20_000L
         private const val UPDATE_CHECK_MS = 5 * 60_000L

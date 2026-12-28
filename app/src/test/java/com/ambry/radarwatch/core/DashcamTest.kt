@@ -34,6 +34,19 @@ class DashcamTest {
     }
 
     @Test
+    fun `a clock that went back does not make new segments the oldest`() {
+        val lastRide = (100..118).map { segment(it) }
+        assertEquals(1_190_001L, DashcamBufferPolicy.nextStartMs(lastRide, 1_190_001))
+        assertEquals(5L, DashcamBufferPolicy.nextStartMs(emptyList(), 5))
+
+        val stored = lastRide.toMutableList()
+        repeat(3) { stored += SegmentInfo(DashcamBufferPolicy.nextStartMs(stored, 5_000L + it * 10_000), it * 10_000_000L, 10_000) }
+        val fresh = stored.takeLast(3)
+        assertTrue(DashcamBufferPolicy.segmentsToPrune(stored, 180_000).none { it in fresh })
+        assertEquals(fresh, DashcamBufferPolicy.selectClipSegments(stored, 30_000))
+    }
+
+    @Test
     fun `clip takes the newest segments in order and never an older ride`() {
         val ride = (100..105).map { segment(it) }
         assertEquals(ride.takeLast(3), DashcamBufferPolicy.selectClipSegments(ride.shuffled(), 25_000))

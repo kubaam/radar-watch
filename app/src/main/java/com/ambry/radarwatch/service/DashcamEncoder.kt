@@ -33,7 +33,8 @@ class DashcamEncoder(
     private val dir: File,
     /** Clockwise rotation that puts the picture upright. */
     private val rotation: () -> Int,
-    private val onSegment: () -> Unit,
+    /** Gets every finished file, except for the rest at the end, which proves nothing about a camera that stopped sending. */
+    private val onSegment: (File) -> Unit,
     private val onError: () -> Unit,
 ) {
     private val worker = HandlerThread("dashcam").apply { start() }
@@ -81,8 +82,8 @@ class DashcamEncoder(
                 done()
             } else {
                 rollCallbacks += done
-                // The camera may have stalled, for example when another app took it.
-                handler.postDelayed({ if (rollCallbacks.isNotEmpty()) closeSegment() }, ROLL_TIMEOUT_MS)
+                // The camera may have stalled, for example when another app took it. A later request has its own time.
+                handler.postDelayed({ if (done in rollCallbacks) closeSegment() }, ROLL_TIMEOUT_MS)
             }
         }
         if (!posted) done()
@@ -150,16 +151,18 @@ class DashcamEncoder(
     }
 
     private fun closeSegment() {
-        segment?.close()
+        val finished = segment?.close()
         segment = null
         val waiting = rollCallbacks.toList()
         rollCallbacks.clear()
         waiting.forEach { it() }
-        onSegment()
+        if (!closed) finished?.let(onSegment)
     }
 
     private inner class Segment(videoPtsUs: Long) {
-        private val startMs = System.currentTimeMillis()
+        private val startMs = DashcamBufferPolicy.nextStartMs(
+            dir.listFiles().orEmpty().mapNotNull { SegmentInfo.parse(it.name, 0) }, System.currentTimeMillis(),
+        )
         private val part = File(dir, "$startMs.part")
         private val muxer = MediaMuxer(part.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         private val videoTrack: Int
@@ -189,7 +192,8 @@ class DashcamEncoder(
             endPtsUs = maxOf(endPtsUs, info.presentationTimeUs)
         }
 
-        fun close() {
+        /** Returns the playable file, or null when there is none. */
+        fun close(): File? {
             val finished = try {
                 muxer.stop()
                 true
@@ -200,7 +204,10 @@ class DashcamEncoder(
                 muxer.release()
             }
             val info = SegmentInfo(startMs, basePtsUs, (endPtsUs - basePtsUs) / 1_000 + 1_000 / FPS)
-            if (!finished || !part.renameTo(File(dir, info.fileName))) part.delete()
+            val file = File(dir, info.fileName)
+            if (finished && part.renameTo(file)) return file
+            part.delete()
+            return null
         }
     }
 

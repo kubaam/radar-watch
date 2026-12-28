@@ -12,4 +12,10 @@ class FreshnessTest {
         assertFalse(isRefreshDue(50 * 60_000L, null))
         assertTrue(isRefreshDue(70 * 60_000L, null))
     }
+
+    @Test
+    fun `data from the future are asked for again`() {
+        assertTrue(isRefreshDue(-1, "tag"))
+        assertTrue(isRefreshDue(-1, null))
+    }
 }

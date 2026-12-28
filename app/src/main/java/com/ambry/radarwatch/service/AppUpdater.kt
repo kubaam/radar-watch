@@ -1,5 +1,6 @@
 package com.ambry.radarwatch.service
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -15,6 +17,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.ambry.radarwatch.BuildConfig
 import com.ambry.radarwatch.R
@@ -94,9 +97,12 @@ object AppUpdater {
         flow.update { it.copy(ready = apk?.let(::versionOf)) }
         if (apk == null || !idle() || SystemClock.elapsedRealtime() < installRetryAt) return@work
         installRetryAt = SystemClock.elapsedRealtime() + INSTALL_RETRY_MS
-        // After an update in the background Android would not give the camera back without root.
-        val cameraLost = !settings.root && !settings.controller && settings.watching && (settings.signs || settings.dashcam)
-        if (cameraLost || !(settings.root || silent(app))) offer(app) else install(app, apk, settings.root)
+        // After an update in the background Android would not give back the camera without root, nor a location that is
+        // allowed only while using the app.
+        val locationLost = Build.VERSION.SDK_INT >= 29 &&
+            ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
+        val wouldStop = !settings.root && !settings.controller && settings.watching && (settings.signs || settings.dashcam || locationLost)
+        if (wouldStop || !(settings.root || silent(app))) offer(app) else install(app, apk, settings.root)
     }
 
     /** Installs the downloaded version because the user asked for it. */
@@ -232,14 +238,15 @@ object AppUpdater {
     }
 
     internal fun onInstallFailed(context: Context, reason: String?) {
-        log(context, "Aktualizaci nejde nainstalovat: $reason")
-        flow.update { it.copy(message = "Aktualizaci nejde nainstalovat: $reason") }
+        val text = tr("Aktualizaci nejde nainstalovat: $reason", "The update could not be installed: $reason")
+        log(context, text)
+        flow.update { it.copy(message = text) }
     }
 
     /** Asks for a tap in the app, where the button is. */
     internal fun offer(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Aktualizace aplikace", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, tr("Aktualizace aplikace", "App updates"), NotificationManager.IMPORTANCE_LOW))
         manager.notify(
             ID_UPDATE,
             NotificationCompat.Builder(context, CHANNEL)

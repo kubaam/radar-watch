@@ -62,7 +62,9 @@ class TileStore(context: Context) {
                 Log.i(TAG, "Map tile $tile: ${e.message}") // An old copy is still better than nothing.
             }
         }
-        return BitmapFactory.decodeFile(file.path)?.asImageBitmap()
+        val image = BitmapFactory.decodeFile(file.path)
+        if (image == null) file.delete() // Damaged by a loss of power, so the next try downloads it again.
+        return image?.asImageBitmap()
     }
 
     private fun download(tile: Tile, file: File) {

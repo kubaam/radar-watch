@@ -1,6 +1,7 @@
 package com.ambry.radarwatch.data
 
 import android.content.Context
+import android.os.SystemClock
 import com.ambry.radarwatch.core.GeoBox
 import com.ambry.radarwatch.core.Parsers
 import com.ambry.radarwatch.core.SpeedCamera
@@ -48,7 +49,7 @@ class CameraUpdater(context: Context) {
             val updated = updates[region] ?: 0
             val tag = tags.getString(region, null).takeIf { updated > 0 }
             val due = isRefreshDue(now - updated, tag)
-            if (!force && (!due || now < (retryAt[region] ?: 0))) return
+            if (!force && (!due || SystemClock.elapsedRealtime() < (retryAt[region] ?: 0))) return
             messages += try {
                 val answer = request(url, tag)
                 if (answer == null) {
@@ -65,13 +66,13 @@ class CameraUpdater(context: Context) {
                 failures.remove(region)
                 tr("$label: ${cameras.size} radarů", "$label: ${cameras.size} cameras")
             } catch (e: IOException) {
-                postpone(region, now)
+                postpone(region)
                 "$label: ${e.message ?: e.javaClass.simpleName}"
             } catch (e: org.json.JSONException) {
-                postpone(region, now)
+                postpone(region)
                 tr("$label: neplatná data", "$label: invalid data")
             } catch (e: IllegalStateException) {
-                postpone(region, now)
+                postpone(region)
                 "$label: ${e.message}"
             }
         }
@@ -89,10 +90,10 @@ class CameraUpdater(context: Context) {
     fun covers(country: String, lat: Double, lon: Double): Boolean =
         db.regionUpdates().keys.any { it == "$TILE_REGION${tileAt(lat, lon).name}" || it == "$MAPATLAS_REGION$country" }
 
-    private fun postpone(region: String, now: Long) {
+    private fun postpone(region: String) {
         val count = failures.merge(region, 1, Int::plus) ?: 1
         val delay = (BASE_RETRY_MS shl (count - 1).coerceAtMost(5)) + Random.nextLong(BASE_RETRY_MS)
-        retryAt[region] = now + delay
+        retryAt[region] = SystemClock.elapsedRealtime() + delay
     }
 
     private class Answer(val text: String, val tag: String?)

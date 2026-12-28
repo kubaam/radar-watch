@@ -233,7 +233,7 @@ private fun DriveScreen(
         }
         if (state.gpsOff) BigButton(tr("Zapnout polohu", "Turn location on"), SignBlue, Modifier.fillMaxWidth(), true, onClick = actions.switchLocationOn)
         if (options.watching && !options.backgroundLocation) {
-            Note(tr("Aby hlídání přežilo restart telefonu, povolte polohu „Vždy“.", "Allow location “All the time” so that watching survives a restart."))
+            Note(tr("Aby hlídání přežilo restart telefonu i aktualizaci aplikace, povolte polohu „Vždy“.", "Allow location “All the time” so that watching survives a restart and an update of the app."))
             TextButton(onClick = actions.openAppSettings) { Text(tr("Otevřít nastavení aplikace", "Open app settings"), color = SignWhite) }
         }
     }

@@ -21,7 +21,7 @@ Bez účtu, bez reklam, bez Google služeb. Radary hlídá i bez internetu.
 - **V simulaci nezmeškala ani jeden známý radar.** 45 006 průjezdů po skutečných českých silnicích s funkční GPS, 0 bez varování. Platí pro radary v databázi, ta úplná není. [Jak se to měří](#kolik-radarů-mine)
 - **Poradí v úsekovém měření.** Ukazuje průměr a řekne, jak rychle nejvýš jet, aby na konci vyšel.
 - **Živé hlídky od vaší skupiny.** Jeden klepne, ostatní to mají za pár sekund na mapě. Šifrovaně a bez účtu.
-- **Dashcam v ceně, tedy zdarma.** Drží poslední minuty a při nárazu nebo prudkém brzdění video uloží.
+- **Dashcam v ceně, tedy zdarma.** Drží poslední minuty a při nárazu nebo prudkém brzdění uloží tu poslední.
 - **Nikdo nevidí, kudy jedete.** Radary, limity i mapa Česka jsou přímo v telefonu, nic z toho se za jízdy nestahuje, dokud si nezapnete podrobný podklad.
 
 <img src="docs/screens.cs.webp" alt="Varování před radarem, živá hlídka a nastavení">

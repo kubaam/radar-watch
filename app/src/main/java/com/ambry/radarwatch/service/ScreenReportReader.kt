@@ -103,7 +103,7 @@ class ScreenReportReader : AccessibilityService() {
     }
 
     companion object {
-        private const val PERIOD_MS = 300L
+        private const val PERIOD_MS = 1_000L
         private const val DIALOG_MS = 5_000L
         private const val MAX_NODES = 500
 

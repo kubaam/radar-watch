@@ -24,7 +24,7 @@ No account, no ads, no Google services. Camera warnings work offline.
 - **Only your road.** Follows the road network from the car, so after a turn the cameras of the old road fall silent. Shows the side of the road and the measured direction where the data know them.
 - **Live patrols for your group.** One tap warns everyone with the same code within seconds, end-to-end encrypted over [ntfy.sh](https://ntfy.sh).
 - **Traffic from your group.** Report an accident, hazard, jam, road works or a closed road in two taps. Only those who go the same way are warned.
-- **Dashcam.** Keeps the last minutes and saves them after an impact or hard braking.
+- **Dashcam.** Keeps the last minutes and saves the last one after an impact or hard braking.
 - **Private.** Cameras, limits and the map of Czechia are stored in the phone, on the way the app fetches only camera files of 5° squares and of the country you are in, unless you turn on the detailed background.
 - **Two phones.** An old phone in the car does the work, yours controls it over its hotspot.
 

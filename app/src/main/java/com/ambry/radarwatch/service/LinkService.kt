@@ -57,8 +57,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -320,10 +323,22 @@ class LinkService : Service() {
                     } finally {
                         closeQuietly()
                     }
-                    if (!closed) Thread.sleep(if (controller) 3_000 else if (WatchState.flow.value.mode != Mode.DRIVING) 60_000 else if (code != null) 5_000 else 15_000)
+                    if (!closed) rest()
                 }
             } catch (e: InterruptedException) {
                 Log.d(TAG, "Link closed")
+            }
+        }
+
+        /** Waits before the next try. A parked phone tries only now and then, but the start of a ride ends the wait at once. */
+        private fun rest() {
+            val mode = WatchState.flow.value.mode
+            when {
+                controller -> Thread.sleep(3_000)
+                mode == Mode.DRIVING -> Thread.sleep(if (code != null) 5_000 else 15_000)
+                else -> runBlocking {
+                    withTimeoutOrNull(if (mode == Mode.PARKED) 180_000L else 60_000L) { WatchState.flow.first { it.mode == Mode.DRIVING } }
+                }
             }
         }
 

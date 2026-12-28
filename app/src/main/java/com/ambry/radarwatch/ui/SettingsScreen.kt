@@ -257,7 +257,7 @@ private fun DashcamCard(options: Options, state: WatchState, actions: Actions) =
         when {
             state.dashcamSaving -> tr("Ukládám video do Filmy/RadarWatch…", "Saving the video to Movies/RadarWatch…")
             state.dashcamRecording -> tr("Nahrává, v bufferu je ${state.dashcamBufferSeconds} s", "Recording, ${state.dashcamBufferSeconds} s in the buffer")
-            else -> tr("Za jízdy sama nahrává poslední minuty. Při nárazu nebo prudkém brzdění video uloží.", "Keeps the last minutes of the ride and saves them after an impact or hard braking.")
+            else -> tr("Za jízdy sama nahrává poslední minuty. Při nárazu nebo prudkém brzdění uloží poslední minutu.", "Keeps the last minutes of the ride and saves the last one after an impact or hard braking.")
         },
         options.dashcam, true, actions.setDashcam,
     )

@@ -32,6 +32,16 @@ object DashcamBufferPolicy {
     fun sanitizeBufferMinutes(minutes: Int): Int =
         if (minutes in ALLOWED_BUFFER_MINUTES) minutes else DEFAULT_BUFFER_MINUTES
 
+    /**
+     * Start time for the next segment. A phone that ran flat may wake up with its clock in the past, and a segment older
+     * than the last ride would be deleted at once, so time then goes on from the newest one in [stored].
+     */
+    // shortcut: until the clock is right, clips carry a wrong date, have no subtitles and may begin with the end of the last ride
+    fun nextStartMs(stored: List<SegmentInfo>, nowMs: Long): Long {
+        val newest = stored.maxByOrNull { it.startMs } ?: return nowMs
+        return if (nowMs > newest.startMs) nowMs else newest.startMs + newest.durationMs
+    }
+
     /** The oldest segments that the newer ones make redundant. The newest one always stays. */
     fun segmentsToPrune(
         segments: List<SegmentInfo>,

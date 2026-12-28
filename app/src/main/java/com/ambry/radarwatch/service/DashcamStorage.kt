@@ -18,6 +18,8 @@ import com.ambry.radarwatch.core.SegmentInfo
 import com.ambry.radarwatch.core.TrackPoint
 import com.ambry.radarwatch.core.clipSubtitles
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
@@ -46,8 +48,8 @@ class DashcamStorage(private val context: Context) {
 
     fun isUnlocked(): Boolean = context.getSystemService(UserManager::class.java).isUserUnlocked
 
-    /** Moves clips saved before the first unlock to where the user looks for them. */
-    fun publishWaiting() {
+    /** Moves clips saved before the first unlock to where the user looks for them. False when some could not be moved. */
+    fun publishWaiting(): Boolean {
         // Versions up to 1.6.0 had the buffer here.
         context.getExternalFilesDir("dashcam")?.let { File(it, "buffer").deleteRecursively() }
         for (file in waitingDir.listFiles().orEmpty()) {
@@ -64,20 +66,32 @@ class DashcamStorage(private val context: Context) {
                 }
                 file.delete()
             } catch (e: IOException) {
-                Log.e(TAG, "${file.name} stays hidden until the next start", e)
+                Log.e(TAG, "${file.name} stays hidden for now", e)
             } catch (e: IllegalStateException) {
-                Log.e(TAG, "${file.name} stays hidden until the next start", e)
+                Log.e(TAG, "${file.name} stays hidden for now", e)
+            } catch (e: IllegalArgumentException) { // Right after the unlock the gallery may not have its storage yet.
+                Log.e(TAG, "${file.name} stays hidden for now", e)
             }
         }
+        return waitingDir.listFiles().isNullOrEmpty()
     }
 
     fun hasSpace(): Boolean = bufferDir.usableSpace > MIN_FREE_BYTES
 
     fun markPending() {
         try {
-            pendingMark.createNewFile()
+            FileOutputStream(pendingMark).use { it.fd.sync() }
         } catch (e: IOException) {
             Log.w(TAG, "The clip would not survive a restart", e)
+        }
+    }
+
+    /** Makes sure that a finished segment survives a sudden loss of power. */
+    fun sync(segment: File) {
+        try {
+            FileInputStream(segment).use { it.fd.sync() }
+        } catch (e: IOException) {
+            Log.w(TAG, "${segment.name} may not survive a loss of power", e)
         }
     }
 
@@ -146,6 +160,10 @@ class DashcamStorage(private val context: Context) {
             if (!unlocked) file.delete()
             return null
         } catch (e: IllegalStateException) { // Thrown by the muxer and by the gallery for a duplicate name.
+            Log.e(TAG, "Saving dashcam clip $name failed", e)
+            if (!unlocked) file.delete()
+            return null
+        } catch (e: IllegalArgumentException) { // The gallery does not have its storage yet.
             Log.e(TAG, "Saving dashcam clip $name failed", e)
             if (!unlocked) file.delete()
             return null
