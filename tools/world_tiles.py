@@ -26,6 +26,8 @@ KEPT_TAGS = {"highway", "enforcement", "type", "maxspeed", "direction", "camera:
 # The world had 80 000 and 34 800 in December 2026. Much less means a broken answer.
 MIN_CAMERAS, MIN_RELATIONS = 64_000, 27_000
 MIN_SECTION_METERS = 200
+# A made-up section this close to an exact one in the same direction is the same one; the app has the same detour.
+COPY_DEGREES, COPY_METERS = 40, 150
 # Far above the ids of OpenStreetMap.
 MADE_UP_ID = 10**12
 
@@ -83,6 +85,11 @@ def meters(a: dict, b: dict) -> float:
     return math.hypot(math.radians(b["lat"] - a["lat"]), east) * 6_371_000
 
 
+def course(a: dict, b: dict) -> float:
+    east = (b["lon"] - a["lon"]) * math.cos(math.radians(a["lat"]))
+    return math.degrees(math.atan2(east, b["lat"] - a["lat"]))
+
+
 def is_one_way(way: dict) -> bool:
     tags = way.get("tags", {})
     return tags.get("oneway") == "yes" or (tags.get("highway") == "motorway" and "oneway" not in tags)
@@ -129,6 +136,26 @@ def sections_of_ways(relations: list[dict], ways: list[dict]) -> list[dict]:
     return made
 
 
+def without_copies(drawn: list[dict], related: list[dict]) -> list[dict]:
+    """Leaves out made-up sections along one that OpenStreetMap holds exactly: the app would announce both."""
+    nodes = {e["id"]: e for e in [*related, *drawn] if e["type"] == "node"}
+
+    def ends(relation: dict) -> tuple[dict, dict] | None:
+        first = {m["role"]: nodes.get(m["ref"]) for m in reversed(relation.get("members", []))}
+        return (first["from"], first["to"]) if first.get("from") and first.get("to") else None
+
+    exact = [ends(e) for e in related if e["type"] == "relation" and e["tags"].get("enforcement") == "average_speed"]
+
+    def is_copy(start: dict, end: dict) -> bool:
+        return any(
+            abs((course(start, end) - course(*known) + 180) % 360 - 180) <= COPY_DEGREES
+            and all(meters(known[0], place) + meters(place, known[1]) - meters(*known) < COPY_METERS for place in (start, end))
+            for known in exact if known
+        )
+
+    return [e for e in drawn if e["type"] == "node" or not is_copy(*ends(e))]
+
+
 def surveyed_sections(entries: list[dict]) -> list[dict]:
     """Sections from surveys that the authorities have published and OpenStreetMap does not hold yet."""
     made: list[dict] = []
@@ -152,7 +179,7 @@ def main() -> None:
     print(f"{len(cameras)} cameras, {relations} relations")
     if len(cameras) < MIN_CAMERAS or relations < MIN_RELATIONS:
         sys.exit("Suspiciously few, keeping the old data")
-    drawn = sections_of_ways([e for e in related if e["type"] == "relation"], download(WAYS))
+    drawn = without_copies(sections_of_ways([e for e in related if e["type"] == "relation"], download(WAYS)), related)
     print(f"{sum(e['type'] == 'relation' for e in drawn)} sections known only as a road")
     surveyed = surveyed_sections(json.loads((Path(__file__).parent / "sections.json").read_text(encoding="utf-8")))
     tiles = split(cameras, related + drawn + surveyed)

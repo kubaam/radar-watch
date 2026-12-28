@@ -40,6 +40,18 @@ class PatrolsTest {
     }
 
     @Test
+    fun `a report in the wrong place is taken back unless somebody confirmed it`() {
+        val board = PatrolBoard()
+        board.add(patrol, now)
+        assertTrue(board.remove(patrol))
+        assertTrue(board.cameras(now).isEmpty())
+        assertTrue("the place is not blocked", board.add(patrol, now))
+        board.add(patrol.copy(atMs = now + 1), now + 1)
+        assertFalse(board.remove(patrol))
+        assertEquals(1, board.cameras(now + 1).size)
+    }
+
+    @Test
     fun `patrols expire, are confirmed and leave`() {
         val board = PatrolBoard()
         assertTrue(board.add(patrol, now))

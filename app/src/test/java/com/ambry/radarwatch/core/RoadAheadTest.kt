@@ -51,6 +51,32 @@ class RoadAheadTest {
     }
 
     @Test
+    fun `without GPS the car follows the bends of a known road`() {
+        val tunnel = RoadAhead(file(listOf(0 to 0, 300 to 0, 600 to 500)))
+        val start = fix(100, 0, 0.0)
+        val later = tunnel.continued(start, start.timeMs + 40_000)!! // 560 m, of which 200 m to the bend.
+        assertEquals(0.0, distanceMeters(lat(485), lon(309), later.lat, later.lon), 5.0)
+        assertEquals(59.0, later.bearing!!, 2.0)
+        assertTrue("so that the road still filters the cameras", !later.estimated)
+        assertNull("too long", tunnel.continued(start, start.timeMs + 91_000))
+        assertNull("off the map", tunnel.continued(fix(100, 200, 0.0), start.timeMs + 5_000))
+        assertNull("the road ends", tunnel.continued(start, start.timeMs + 80_000))
+    }
+
+    @Test
+    fun `a report placed before a turn moves to the road the driver took`() {
+        val board = PatrolBoard()
+        fun report(from: Fix, meters: Double) =
+            roads.placeAhead(from, meters)!!.at.let { Patrol(CameraKind.REPORTED, it.lat, it.lon, from.timeMs) }.also { board.add(it, from.timeMs) }
+        val first = report(fix(0, 0, 0.0), 1_000.0)
+        assertEquals(0.0, distanceMeters(lat(1_000), lon(0), first.lat, first.lon), 5.0)
+        assertTrue(board.remove(first))
+        val second = report(fix(600, 180, 31.0), 290.0)
+        assertEquals(listOf(second.toCamera()), board.cameras(1_000))
+        assertEquals(0.0, distanceMeters(lat(849), lon(329), second.lat, second.lon), 10.0)
+    }
+
+    @Test
     fun `tells the side of the road as the driver sees it`() {
         val camera = camera(600, 12)
         assertEquals(Side.RIGHT, engine.ahead(fix(100, 0, 0.0), listOf(camera), roads).single().side)

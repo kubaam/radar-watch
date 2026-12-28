@@ -73,7 +73,7 @@ The numbers cover only places **in the database**, and that is not complete: of 
 
 - **Speed limits** of Czech roads are in the phone. They are known for 99 % of motorways but only 19 % of town streets. Temporary signs and variable limits are not included.
 - **Battery:** GPS is off while parked, the phone waits for its motion sensor.
-- **Tunnels:** the position is estimated for up to 30 seconds without GPS.
+- **Tunnels:** without GPS the position is estimated along the known road for up to 90 seconds, elsewhere straight ahead for up to 30 seconds.
 - **Root (Magisk)** is optional. It revives the app when Android kills it, scans Wi‑Fi more often and lets the dashcam start in the background.
 - **Two phones:** the one in the car warns and records, the other shows the map and controls it. All sounds come from the speaker of the one in the car. They are linked by a code over the hotspot of the controlling phone, encrypted, so its Bluetooth stays free for the car radio. While driving, the dash phone sends a short Bluetooth LE signal; the other phone shows a notification and a Samsung routine can turn the hotspot on.
 - **Sounds:** every warning has its own. A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high. For traffic the voice adds only the distance. In the settings each kind can have a voice, a beep, only a card, or be off.

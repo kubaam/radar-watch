@@ -460,6 +460,7 @@ private fun SignBoard(state: WatchState, details: Boolean, compact: Boolean = fa
         state.fix == null -> tr("Hledám GPS", "Searching for GPS") to tr("Pod širým nebem to trvá do minuty", "Takes up to a minute under the open sky")
         next != null -> Units.distance(next.distance) to next.camera.kind.label()
         section -> tr("Měřený úsek", "Measured section") to tr("Radar měří celou cestu do konce úseku", "Speed is measured all the way to its end")
+        state.noData -> tr("Bez dat", "No data") to tr("Pro tuhle oblast nemám radary, stáhnou se s internetem", "No cameras stored for this area, they download once online")
         else -> tr("Volno", "All clear") to Units.distance(2_000.0).replace("2000 m", "2 km").let { tr("Do $it žádný známý radar", "No known camera within $it") }
     }
     val warning = state.mode == Mode.DRIVING && state.fix != null && (section || next != null)

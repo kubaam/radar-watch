@@ -83,9 +83,18 @@ class SpeedingAlarm {
     private var limit: Int? = null
     private var overSinceMs: Long? = null
     private var said = false
+    private var knownAtMs = 0L
 
     /** True once per limit after [SUSTAINED_MS] of going more than [margin] km/h over it; 0 turns it off. */
     fun onFix(fix: Fix, limitKph: Int?, margin: Int): Boolean {
+        val last = limit
+        // The map often loses the limit for a moment at a junction, and it is still the same one behind it.
+        if (limitKph == null && margin != 0 && last != null && fix.timeMs - knownAtMs < UNKNOWN_MS) {
+            overSinceMs = null
+            if (fix.speedKph <= last) said = false
+            return false
+        }
+        if (limitKph != null) knownAtMs = fix.timeMs
         if (limitKph != limit || limitKph == null || margin == 0 || fix.speedKph <= limitKph) {
             limit = limitKph
             overSinceMs = null
@@ -108,5 +117,6 @@ class SpeedingAlarm {
 
         /** Time to brake after passing a sign, and to finish overtaking. */
         private const val SUSTAINED_MS = 5_000L
+        private const val UNKNOWN_MS = 10_000L
     }
 }

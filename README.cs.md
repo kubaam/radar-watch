@@ -108,7 +108,7 @@ Aplikace ohlásí začátek a konec úseku, průměrnou rychlost nepočítá. Ú
 
 - Při stání je GPS vypnuté a čeká se na hardwarový pohybový senzor. Po rozjezdu se GPS zapne na 1 měření za sekundu, po 5 minutách stání zase usne.
 - Probudí se i připojením nabíječky nebo autorádia přes Bluetooth.
-- Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
+- Když GPS vypadne (tunel), aplikace až 90 s odhaduje polohu z poslední rychlosti podél známé silnice, mimo ni až 30 s rovně.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
 - Každé varování má vlastní zvuk: radar pípne dvakrát, hlídka houká jako siréna, úsek stoupá, rychlá jízda pípá rychle a vysoko. U dopravy řekne hlas jen vzdálenost. V nastavení si u každého druhu zvolíte hlas, pípnutí, jen kartu, nebo vypnuto.

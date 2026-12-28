@@ -30,6 +30,13 @@ class SpeedingAlarmTest {
     }
 
     @Test
+    fun `a limit lost for a moment is still the same one`() {
+        assertEquals(listOf(5), alarms(10, seconds(10, 65, 50) + seconds(3, 65, null) + seconds(10, 65, 50)))
+        assertEquals(listOf(5, 18), alarms(10, seconds(10, 65, 50) + seconds(3, 45, null) + seconds(10, 65, 50)))
+        assertEquals("another village", listOf(5, 35), alarms(10, seconds(10, 65, 50) + seconds(20, 65, null) + seconds(10, 65, 50)))
+    }
+
+    @Test
     fun `is silent when switched off or without a limit`() {
         assertEquals(emptyList<Int>(), alarms(0, seconds(60, 130, 50)))
         assertEquals(emptyList<Int>(), alarms(5, seconds(60, 130, null)))

@@ -97,23 +97,44 @@ fun reportMeters(text: String): Double? = DISTANCE.find(text)?.let { match ->
     }
 }
 
+/** The word that says what a report with a distance is about. */
+fun reportSubject(text: String): String = ENFORCEMENT.find(text)?.value?.lowercase().orEmpty()
+
 /** Lets every report through once, although the navigation repeats it with a distance that shrinks every second. */
 class ReportFilter {
     private class Seen(val meters: Double?, val atMs: Long)
 
     private val seen = HashMap<Pair<String, String>, Seen>()
 
+    /**
+     * True when the last report asked about in [isNew] was a repeat that has come near enough for a better place on the
+     * map. The first distance is the least accurate, and the driver may have turned off since.
+     */
+    var closer = false
+        private set
+
     fun isNew(app: String, text: String, nowMs: Long): Boolean {
         val meters = reportMeters(text)
-        val subject = if (meters == null) text.replace(Regex("""\d+"""), "") else ENFORCEMENT.find(text)?.value?.lowercase().orEmpty()
+        val subject = if (meters == null) text.replace(Regex("""\d+"""), "") else reportSubject(text)
+        closer = false
         val last = seen.put(app to subject, Seen(meters, nowMs)) ?: return true
-        // The distance grows only when the next patrol takes the place of the one just passed.
-        return nowMs - last.atMs >= FORGET_MS || (meters != null && last.meters != null && meters > last.meters + NEXT_METERS)
+        // The distance grows only when the next patrol takes the place of the one just passed. After a silence less is
+        // enough, because the first report was gone already.
+        val growth = if (nowMs - last.atMs > GAP_MS) JITTER_METERS else NEXT_METERS
+        if (nowMs - last.atMs >= FORGET_MS || (meters != null && last.meters != null && meters > last.meters + growth)) return true
+        closer = meters != null && last.meters != null && listOf(AlertEngine.AHEAD_METERS, STORE_METERS).any { last.meters > it && meters <= it }
+        return false
     }
 
-    private companion object {
-        const val FORGET_MS = 2 * 60_000L
-        const val NEXT_METERS = 200.0
+    companion object {
+        /** From here the place is good enough to be remembered for the next rides. */
+        const val STORE_METERS = 300.0
+        private const val FORGET_MS = 2 * 60_000L
+        private const val GAP_MS = 15_000L
+        private const val NEXT_METERS = 200.0
+
+        /** The distance of one report may move a little while the car stands. */
+        private const val JITTER_METERS = 50.0
     }
 }
 

@@ -135,15 +135,15 @@ class RoadAhead(private val file: RoadFile) {
 
     /**
      * The place [meters] ahead along the road, going straight on at junctions. Without a known road it lies in the
-     * direction of travel.
+     * direction of travel, or nowhere if it must be [onRoad].
      */
-    fun placeAhead(fix: Fix, meters: Double): RoadPoint? {
+    fun placeAhead(fix: Fix, meters: Double, onRoad: Boolean = false): RoadPoint? {
         val heading = fix.bearing ?: return null
         east = METERS * cos(fix.lat * PI / 180)
         val start = near(fix.lat, fix.lon, CAR_METERS).flatMap { segment -> listOf(true, false).map { segment to it } }
             .filter { (segment, forward) -> allowed(segment, forward) && angleBetween(course(segment, forward), heading) <= CAR_DEGREES }
             .minByOrNull { (segment, _) -> abs(offset(segment, fix.lat, fix.lon)) }
-        var (segment, forward) = start ?: return RoadPoint(ahead(fix.lat, fix.lon, heading, meters), heading)
+        var (segment, forward) = start ?: return if (onRoad) null else RoadPoint(ahead(fix.lat, fix.lon, heading, meters), heading)
         var at = position(segment, fix.lat, fix.lon)
         var left = meters
         repeat(MAX_STEPS) {
@@ -156,6 +156,7 @@ class RoadAhead(private val file: RoadFile) {
                 .minByOrNull { (link, way) -> angleBetween(course, course(link.other, way)) }
             left -= room
             if (next == null || angleBetween(course, course(next.first.other, next.second)) > MAX_TURN_DEGREES) {
+                if (onRoad) return null
                 val edge = along(segment, end)
                 return RoadPoint(ahead(edge.lat, edge.lon, course, left), course)
             }
@@ -164,6 +165,17 @@ class RoadAhead(private val file: RoadFile) {
             at = next.first.otherAt
         }
         return null
+    }
+
+    /**
+     * Where the car is by now if it kept its speed along the road, which bends in a tunnel too. Null when it was not on
+     * a known road or that was too long ago.
+     */
+    fun continued(fix: Fix, nowMs: Long): Fix? {
+        val elapsed = nowMs - fix.timeMs
+        if (elapsed !in 1..MAX_OUTAGE_MS) return null
+        val (at, course) = placeAhead(fix, fix.speedMps * elapsed / 1000, onRoad = true) ?: return null
+        return fix.copy(lat = at.lat, lon = at.lon, bearing = course, timeMs = nowMs)
     }
 
     private fun along(s: Segment, at: Double) =
@@ -280,6 +292,9 @@ class RoadAhead(private val file: RoadFile) {
         const val SQUARE = 100.0
         const val FORBIDDEN = 255
         const val MAX_STEPS = 500
+
+        /** The speed is only assumed, so the place is worth less every second. */
+        const val MAX_OUTAGE_MS = 90_000L
         const val MAX_CELLS = 40
         const val CAR_METERS = 25.0
         const val CAR_DEGREES = 40.0

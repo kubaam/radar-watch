@@ -14,6 +14,12 @@ class WorldTilesTest {
     }
 
     @Test
+    fun tellsTheTileUnderTheCar() {
+        assertEquals("45_15", tileAt(49.2, 16.6).name)
+        assertEquals("the Croatian coast has a tile of its own", "40_15", tileAt(43.5, 16.4).name)
+    }
+
+    @Test
     fun crossesTheDateLine() {
         assertEquals(setOf("-20_175", "-20_-180"), names(-17.5, 179.9))
         assertEquals(setOf("85_10"), names(89.9, 12.5))

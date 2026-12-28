@@ -83,6 +83,12 @@ class PatrolBoard {
         return known == null
     }
 
+    /**
+     * Takes back a report that turned out to be in the wrong place, without blocking that place like one that is gone.
+     * False when it is not here any more, or somebody has confirmed it since.
+     */
+    fun remove(patrol: Patrol): Boolean = patrols.remove(patrol)
+
     fun find(cameraId: String): Patrol? = patrols.find { it.toCamera().id == cameraId }
 
     fun cameras(nowMs: Long): List<SpeedCamera> {

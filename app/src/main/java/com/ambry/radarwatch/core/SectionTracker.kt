@@ -36,10 +36,10 @@ class SectionTracker {
     }
 
     fun onFix(fix: Fix, cameras: Collection<SpeedCamera>): SectionEvent? {
-        previous?.let {
-            if (fix.timeMs - it.timeMs > MAX_GAP_MS) close()
-            else travelled += distanceMeters(it.lat, it.lon, fix.lat, fix.lon)
-        }
+        val gapMs = previous?.let { fix.timeMs - it.timeMs } ?: 0
+        previous?.let { travelled += distanceMeters(it.lat, it.lon, fix.lat, fix.lon) }
+        // A long tunnel may hide the car, but with a known end nothing is lost.
+        if (gapMs > if (open?.end == null) MAX_GAP_MS else MAX_TUNNEL_MS) close()
         previous = fix
         lastPassed?.let { if (distanceMeters(fix.lat, fix.lon, it.lat, it.lon) > REARM_METERS) lastPassed = null }
 
@@ -55,6 +55,14 @@ class SectionTracker {
             if (passed == null) return null
             start(passed)
             return SectionEvent.Started
+        }
+
+        // The end was passed without GPS.
+        if (section.end != null && gapMs > BLIND_MS &&
+            distanceMeters(section.lat, section.lon, fix.lat, fix.lon) > distanceMeters(section.lat, section.lon, section.end.lat, section.end.lon)
+        ) {
+            close()
+            return SectionEvent.Ended
         }
 
         // Driving much further than the section is long means the driver turned off it.
@@ -134,5 +142,9 @@ class SectionTracker {
         const val MIN_SECTION_METERS = 80.0
         const val MAX_UNPAIRED_METERS = 5_000.0
         const val MAX_GAP_MS = 60_000L
+        const val MAX_TUNNEL_MS = 10 * 60_000L
+
+        /** Longer than the fixes ever are apart with GPS, which sees the car pass the end. */
+        const val BLIND_MS = 10_000L
     }
 }

@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from world_tiles import MIN_SECTION_METERS, meters, sections_of_ways, split, surveyed_sections, tile
+from world_tiles import MIN_SECTION_METERS, meters, sections_of_ways, split, surveyed_sections, tile, without_copies
 
 
 def node(id_: int, lat: float, lon: float, **tags: str) -> dict:
@@ -56,6 +56,18 @@ found = sections_of_ways([drawn], [way(1, [10, 15], maxspeed="70"), way(2, [15, 
 assert len({e["id"] for e in found if e["type"] == "relation"}) == 2
 assert {e["tags"]["maxspeed"] for e in found if e["type"] == "relation"} == {"70"}, "the limit of the road"
 assert {e["type"] for e in split([], found)[50, 10]} == {"node", "relation"}
+
+# Around 49.8986, 14.6021 the map has an exact relation and an older one that holds only a part of the same road.
+exact = {
+    "type": "relation", "id": 20044698, "tags": {"type": "enforcement", "enforcement": "average_speed"},
+    "members": [{"type": "node", "ref": 1, "role": "from"}, {"type": "node", "ref": 2, "role": "to"}],
+}
+known = [node(1, 50.0, 14.4), node(2, 50.013, 14.4), exact]
+part = sections_of_ways([drawn], [way(1, [9, 11]), way(2, [11, 12])])
+left = [e for e in without_copies(part, known) if e["type"] == "relation"]
+assert [e["members"][0]["ref"] for e in left] == [12], "only the opposite direction is news"
+aside = sections_of_ways([drawn], [way(1, [20, 25])])
+assert without_copies(aside, known) == aside, "a section further on stays"
 
 survey = [{"name": "A", "from": [50.1, 14.1], "to": [50.11, 14.1], "limit": 50, "both": True}, {"name": "B", "from": [50.2, 14.1], "to": [50.21, 14.1], "limit": None, "both": False}]
 found = split([], surveyed_sections(survey))[50, 10]

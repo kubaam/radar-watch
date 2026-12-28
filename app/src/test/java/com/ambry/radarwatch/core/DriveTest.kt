@@ -53,6 +53,22 @@ class DriveTest {
     }
 
     @Test
+    fun `speeding up close to the camera brings one more warning`() {
+        val legal = drive(0.0, 1910.0, 50.0)
+        val fast = drive(1910.0, 3000.0, 70.0, startMs = legal.last().timeMs + 1000)
+        val alerts = alerts(legal + fast, listOf(camera(2000.0)))
+        assertEquals(listOf(false, true), alerts.map { it.speeding })
+    }
+
+    @Test
+    fun `a patrol beside a camera is told as well, in either order`() {
+        for (patrolAt in listOf(1920.0, 2080.0)) {
+            val both = listOf(camera(2000.0), camera(patrolAt, ref = "p", kind = CameraKind.PATROL, travel = null, limit = null))
+            assertEquals(setOf(CameraKind.SPOT, CameraKind.PATROL), alerts(drive(0.0, 3000.0, 50.0), both).map { it.camera.kind }.toSet())
+        }
+    }
+
+    @Test
     fun `ignores a camera for the opposite direction`() {
         assertTrue(alerts(drive(3000.0, 0.0, 50.0), listOf(camera(2000.0, travel = 0))).isEmpty())
     }
@@ -99,6 +115,22 @@ class DriveTest {
         val there = drive(0.0, 2800.0, 50.0)
         val back = drive(2800.0, 0.0, 50.0, startMs = there.last().timeMs + 1000)
         assertEquals(2, alerts(there + back, listOf(camera(2000.0, eitherWay = true))).size)
+    }
+
+    @Test
+    fun `the third pass within minutes is a new one, a queue is not`() {
+        val cameras = listOf(camera(2000.0, limit = null))
+        val north = drive(1000.0, 3000.0, 60.0)
+        val south = drive(3000.0, 1000.0, 60.0, startMs = north.last().timeMs + 1000)
+        val again = drive(1000.0, 3000.0, 60.0, startMs = south.last().timeMs + 1000)
+        val engine = AlertEngine()
+        val alerted = (north + south + again).filter { engine.onFix(it, engine.ahead(it, cameras)) != null }
+        assertTrue(alerted.any { it.timeMs >= again.first().timeMs })
+
+        val queue = List(120) { Fix(north(1900.0), lon0, 0.0, null, north.first().timeMs + 1_000_000 + it * 1000L) }
+        val arrival = drive(1000.0, 1900.0, 60.0, startMs = queue.first().timeMs - 60_000)
+        val leaving = drive(1900.0, 2500.0, 60.0, startMs = queue.last().timeMs + 1000)
+        assertEquals("far and near, nothing more after the wait", 2, alerts(arrival + queue + leaving, cameras).size)
     }
 
     @Test
@@ -149,6 +181,16 @@ class DriveTest {
             val events = sections(drive(0.0, 3000.0, 50.0), cameras)
             assertEquals("offset $offset: $events", 2, events.size)
         }
+    }
+
+    @Test
+    fun `a long tunnel ends only a section without a known end`() {
+        fun through(endMeters: Double?, tunnel: ClosedFloatingPointRange<Double>) =
+            sections(drive(0.0, 6000.0, 60.0).filter { distanceMeters(lat0, lon0, it.lat, it.lon) !in tunnel }, listOf(camera(500.0, kind = CameraKind.SECTION, endMeters = endMeters)))
+        val both = listOf(SectionEvent.Started, SectionEvent.Ended)
+        assertEquals("120 s without GPS inside", both, through(4000.0, 1000.0..3000.0))
+        assertEquals("the end is in the tunnel", both, through(2500.0, 1000.0..3000.0))
+        assertEquals(listOf<SectionEvent>(SectionEvent.Started), through(null, 1000.0..3000.0))
     }
 
     @Test

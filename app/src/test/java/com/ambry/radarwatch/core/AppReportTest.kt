@@ -64,6 +64,23 @@ class AppReportTest {
     }
 
     @Test
+    fun `another report after a silence needs to be only a little further`() {
+        val filter = ReportFilter()
+        assertTrue(filter.isNew("Waze", "Policie, 600 m", 0))
+        assertTrue("the first one was gone", filter.isNew("Waze", "Policie, 700 m", 40_000))
+        assertFalse("standing", filter.isNew("Waze", "Policie, 710 m", 80_000))
+    }
+
+    @Test
+    fun `a repeat that has come close may be placed better`() {
+        val filter = ReportFilter()
+        val news = listOf("2,1 km", "1,9 km", "900 m", "290 m", "100 m").mapIndexed { i, distance -> filter.isNew("Waze", "Radar, $distance", i * 10_000L) to filter.closer }
+        assertEquals(listOf(true to false, false to true, false to false, false to true, false to false), news)
+        assertTrue(filter.isNew("Waze", "Radar, 800 m", 60_000))
+        assertFalse(filter.closer)
+    }
+
+    @Test
     fun `reports without a distance differ by their text`() {
         val filter = ReportFilter()
         assertTrue(filter.isNew("Waze", "Policie, Plzeňská", 0))

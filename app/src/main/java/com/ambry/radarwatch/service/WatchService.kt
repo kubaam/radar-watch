@@ -89,6 +89,7 @@ import com.ambry.radarwatch.core.isPolice
 import com.ambry.radarwatch.core.mostImportant
 import com.ambry.radarwatch.core.oneForEachDevice
 import com.ambry.radarwatch.core.reportMeters
+import com.ambry.radarwatch.core.reportSubject
 import com.ambry.radarwatch.core.mayCaptureWifi
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.data.CameraDb
@@ -168,6 +169,9 @@ class WatchService : LifecycleService() {
     private var capturing = false
     private var wifiSeenAt = 0L
     private val appReports = ReportFilter()
+
+    /** What the last report of an app about something has put on the map, by app and subject, until it can be placed better. */
+    private val placedReports = HashMap<Pair<String, String>, Patrol>()
     private val waze by lazy { HiddenWaze(this) }
     private var lastSignAt = -SIGN_COOLDOWN_MS
     private var shownStatus: Any = ""
@@ -256,7 +260,10 @@ class WatchService : LifecycleService() {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             if (mode == Mode.DRIVING && now - lastFixAt >= BRIDGE_AFTER_MS) {
-                lastFix?.let { fix -> fix.continuedTo(fix.timeMs + now - lastFixAt) }?.let(::watchCameras)
+                lastFix?.let { fix ->
+                    val time = fix.timeMs + now - lastFixAt
+                    roadAhead.continued(fix, time) ?: fix.continuedTo(time)
+                }?.let(::watchCameras)
             }
             worker.postDelayed(this, 1_000)
         }
@@ -335,27 +342,39 @@ class WatchService : LifecycleService() {
 
     private fun onAppReport(report: Pair<String, String>) {
         val (app, text) = report
-        if (mode != Mode.DRIVING || !appReports.isNew(app, text, SystemClock.elapsedRealtime())) return
+        if (mode != Mode.DRIVING) return
+        val subject = app to reportSubject(text)
+        if (!appReports.isNew(app, text, SystemClock.elapsedRealtime())) {
+            // Told already, only its place gets better. The warning about that place comes by itself.
+            if (appReports.closer) placeReport(text, subject, again = true)
+            return
+        }
+        placedReports.remove(subject)
         event("$app: $text")
-        if (!placeReport(text)) return // Known from another source, which warns about it.
+        if (!placeReport(text, subject, again = false)) return // Known from another source, which warns about it.
         val kind = reportedKind(text)
-        warn(Banner(Banner.Slot.REPORT, text, app, kind), if (kind == CameraKind.PATROL) confirmPatrol() else null)
+        warn(
+            Banner(Banner.Slot.REPORT, text, app, kind), if (kind == CameraKind.PATROL) confirmPatrol() else null,
+            distanceMeters = reportMeters(text)?.takeIf { it <= SPOKEN_METERS },
+        )
     }
 
     /**
      * Puts what a navigation app reports on the map as well: the text says how far ahead it is. False when the driver is
-     * being warned about it already, because the group, another app or the databases know it too.
+     * being warned about it already, because the group, another app or the databases know it too. [again] moves what the
+     * same report has put there from further away.
      */
-    private fun placeReport(text: String): Boolean {
+    private fun placeReport(text: String, subject: Pair<String, String>, again: Boolean): Boolean {
         val meters = reportMeters(text)?.takeIf { it <= AlertEngine.AHEAD_METERS } ?: return true
         val fix = lastFix?.takeIf { SystemClock.elapsedRealtime() - lastFixAt <= REPORT_MAX_AGE_MS } ?: return true
         val (at, course) = roadAhead.placeAhead(fix, meters) ?: return true
         val now = System.currentTimeMillis()
+        val movedId = placedReports.remove(subject)?.takeIf(patrols::remove)?.toCamera()?.id
         val lasting = lastingCamera(text)
         val patrol = Patrol(if (isPolice(text)) CameraKind.PATROL else CameraKind.REPORTED, at.lat, at.lon, now)
         // The start of a section or of a zone says nothing about a camera that stands there now.
         val known = WatchState.flow.value.ahead.map { it.camera }.find {
-            (it.kind != CameraKind.SECTION || lasting == CameraKind.SECTION) && it.kind != CameraKind.ZONE && !it.kind.isTraffic &&
+            it.id != movedId && (it.kind != CameraKind.SECTION || lasting == CameraKind.SECTION) && it.kind != CameraKind.ZONE && !it.kind.isTraffic &&
                 (it.kind == CameraKind.PATROL) == (patrol.kind == CameraKind.PATROL) &&
                 distanceMeters(it.lat, it.lon, at.lat, at.lon) < KNOWN_METERS
         }
@@ -371,17 +390,19 @@ class WatchService : LifecycleService() {
             (it.kind == CameraKind.SECTION) == (lasting == CameraKind.SECTION) && it.kind != CameraKind.ZONE && distanceMeters(it.lat, it.lon, at.lat, at.lon) < KNOWN_METERS
         }
         if (stored) return true
-        if (lasting != null) {
+        if (lasting != null && meters <= ReportFilter.STORE_METERS) {
             // Stays only in this phone, like the driver's own reports. "Not there" removes it.
             val camera = SpeedCamera(SOURCE_APP, now.toString(), lasting, at.lat, at.lon, travelDeg = course.roundToInt().mod(360))
             db.addReport(camera)
             loadedAt = null
-            engine.alreadyTold(fix, camera)
+            if (!again) engine.alreadyTold(fix, camera)
             event(tr("Zapamatováno z navigace: ${lasting.label()}", "Remembered from navigation: ${lasting.label()}"))
             return true
         }
-        patrols.add(patrol, now)
-        engine.alreadyTold(fix, patrol.toCamera())
+        // Among the live reports it would pass for an ordinary camera.
+        if (lasting == CameraKind.SECTION) return true
+        if (patrols.add(patrol, now)) placedReports[subject] = patrol
+        if (!again) engine.alreadyTold(fix, patrol.toCamera())
         return true
     }
 
@@ -741,22 +762,24 @@ class WatchService : LifecycleService() {
         reloadIfMoved(fix)
 
         roadLimit = limits.onFix(fix)
-        val tooFast = speeding.onFix(fix, roadLimit, settings.speedingMargin)
         val change = section.onFix(fix, loaded)
+        // Abroad only the section may know its limit.
+        val limit = roadLimit ?: section.limitKph
+        val tooFast = speeding.onFix(fix, limit, settings.speedingMargin)
         watchCameras(fix)
-        when (change) {
-            null -> Unit
-            SectionEvent.Started -> {
+        when {
+            // The gantry that ends one section may start the next.
+            change == SectionEvent.Started || (change == SectionEvent.Ended && section.isInside) -> {
                 event(tr("Začátek úsekového měření", "Average-speed section starts"))
                 warn(Banner(Banner.Slot.SECTION, tr("Začátek úsekového měření", "Average-speed section starts"), tr("Měří se celá cesta do konce úseku", "Speed is measured all the way to its end"), CameraKind.SECTION, section.limitKph), prompt = R.raw.v_section_start)
             }
-            SectionEvent.Ended -> {
+            change == SectionEvent.Ended -> {
                 event(tr("Konec úseku", "Section ends"))
                 warn(Banner(Banner.Slot.SECTION, tr("Konec úseku", "Section ends"), kind = CameraKind.SECTION), tone = Tone.SECTION_END, prompt = R.raw.v_section_end)
             }
         }
         if (tooFast) {
-            warn(Banner(Banner.Slot.SPEEDING, tr("Zpomalte", "Slow down"), tr("Jedete ${Units.speed(fix.speedKph)} ${Units.speed}", "You go ${Units.speed(fix.speedKph)} ${Units.speed}"), limitKph = roadLimit, urgent = true))
+            warn(Banner(Banner.Slot.SPEEDING, tr("Zpomalte", "Slow down"), tr("Jedete ${Units.speed(fix.speedKph)} ${Units.speed}", "You go ${Units.speed(fix.speedKph)} ${Units.speed}"), limitKph = limit, urgent = true))
         }
     }
 
@@ -788,7 +811,8 @@ class WatchService : LifecycleService() {
         show(cameraBanner(camera.kind.label(), ahead.find { it.camera.id == camera.id } ?: CameraAhead(camera, alert.distance), lastFix?.speedKph ?: 0.0))
         if (settings.screen != ScreenMode.MANUAL) lightUp()
         val quiet = settings.quietAtLimit && camera.limitKph != null && !alert.speeding
-        if (!quiet) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding, settings.level(AlertType.of(camera.kind)))
+        val urgent = !camera.kind.isTraffic && (alert.speeding || alert.stage == CameraAlert.Stage.NEAR)
+        if (!quiet) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding, settings.level(AlertType.of(camera.kind)), urgent)
         if (MainActivity.visible) return // The notification would cover the sign that says the same.
         val hide = PendingIntent.getService(
             this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
@@ -844,10 +868,11 @@ class WatchService : LifecycleService() {
     /** Tells the driver as loudly as they chose for this kind of news. */
     private fun warn(
         banner: Banner, action: NotificationCompat.Action? = null, tone: Tone = banner.type.tone, prompt: Int? = announcer.voice(banner.type),
+        distanceMeters: Double? = null,
     ) {
         val level = settings.level(banner.type)
         if (level == AlertLevel.OFF) return
-        announcer.alert(banner.type, level, tone, prompt)
+        announcer.alert(banner.type, level, tone, prompt, distanceMeters)
         popUp(banner, action)
     }
 
@@ -1001,6 +1026,7 @@ class WatchService : LifecycleService() {
         WatchState.flow.update { it.copy(legalWarning = legalWarning(country)) }
         if (getSystemService(ConnectivityManager::class.java).activeNetwork == null) {
             if (force) withContext(Dispatchers.IO) { event(tr("Databáze nelze aktualizovat, chybí internet", "The databases cannot be updated, no internet")) }
+            withContext(Dispatchers.IO) { checkData(country) }
             return@withLock
         }
         WatchState.flow.update { it.copy(updating = true) }
@@ -1009,9 +1035,23 @@ class WatchService : LifecycleService() {
                 val messages = updater.refresh(country, lastFix?.let { it.lat to it.lon }, force)
                 messages.forEach(::event)
                 if (messages.isNotEmpty()) worker.post { loadedAt = null }
+                checkData(country)
             }
         } finally {
             WatchState.flow.update { it.copy(updating = false) }
+        }
+    }
+
+    /** Without any data for the area an empty road ahead must not look clear. */
+    private fun checkData(country: String) {
+        val fix = lastFix ?: return
+        val noData = !updater.covers(country, fix.lat, fix.lon)
+        if (noData == WatchState.flow.value.noData) return
+        WatchState.flow.update { it.copy(noData = noData) }
+        if (noData) worker.post {
+            val title = tr("Pro tuhle oblast nemám radary", "No cameras stored for this area")
+            event(title)
+            warn(Banner(Banner.Slot.GPS, title, tr("Stáhnou se, až bude internet", "They download once online")), prompt = null)
         }
     }
 
@@ -1053,6 +1093,7 @@ class WatchService : LifecycleService() {
             state.fix == null -> tr("Hledám GPS", "Searching for GPS")
             // Rounded so that the notification is not redrawn every second.
             next != null -> Units.distance(next.distance, step = 100).let { tr("${next.camera.kind.label()} za $it", "${next.camera.kind.label()} in $it") }
+            state.noData -> tr("Pro tuhle oblast nemám radary", "No cameras stored for this area")
             else -> tr("Jízda, žádný radar před vámi", "Driving, no camera ahead")
         }
     }
@@ -1144,6 +1185,9 @@ class WatchService : LifecycleService() {
         const val MAP_METERS = 10_000.0
         private const val INCIDENT_COOLDOWN_MS = 60_000L
         private const val KNOWN_METERS = 200.0
+
+        /** The longest recorded distance is 1000 m. */
+        private const val SPOKEN_METERS = 1_200.0
 
         /** Reports trouble in traffic at the place of the car. */
         fun trafficAction(kind: CameraKind): String = "traffic_${kind.name}"

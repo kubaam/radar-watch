@@ -4,6 +4,7 @@ import android.content.Context
 import com.ambry.radarwatch.core.GeoBox
 import com.ambry.radarwatch.core.Parsers
 import com.ambry.radarwatch.core.SpeedCamera
+import com.ambry.radarwatch.core.tileAt
 import com.ambry.radarwatch.core.tilesAround
 import com.ambry.radarwatch.core.isRefreshDue
 import com.ambry.radarwatch.core.tr
@@ -77,12 +78,16 @@ class CameraUpdater(context: Context) {
 
         // First, because it holds the most, and a source that does not answer holds up the others.
         for (tile in position?.let { (lat, lon) -> tilesAround(lat, lon) }.orEmpty()) {
-            update("osm:tile:${tile.name}", "OpenStreetMap ${tile.name}", tile.box, "$WORLD_TILES/${tile.name}.json", Parsers::overpass)
+            update("$TILE_REGION${tile.name}", "OpenStreetMap ${tile.name}", tile.box, "$WORLD_TILES/${tile.name}.json", Parsers::overpass)
         }
         update("$MAPATLAS_REGION$country", "MapAtlas $country", url = "https://mapatlas.eu/data/camera-index/$country.geojson", parse = Parsers::mapAtlas)
         if (country == HOME_COUNTRY) update(MOST_REGION, tr("Město Most", "City of Most"), url = MOST_DATA, parse = Parsers::most)
         return messages
     }
+
+    /** Whether some source of cameras is stored for this place in [country]. */
+    fun covers(country: String, lat: Double, lon: Double): Boolean =
+        db.regionUpdates().keys.any { it == "$TILE_REGION${tileAt(lat, lon).name}" || it == "$MAPATLAS_REGION$country" }
 
     private fun postpone(region: String, now: Long) {
         val count = failures.merge(region, 1, Int::plus) ?: 1
@@ -113,6 +118,7 @@ class CameraUpdater(context: Context) {
     companion object {
         const val HOME_COUNTRY = "CZ"
         private const val MAPATLAS_REGION = "mapatlas:"
+        private const val TILE_REGION = "osm:tile:"
         private const val MOST_REGION = "most"
         private const val MOST_DATA =
             "https://opendata.mesto-most.cz/api/download/v1/items/05e82cc6b3c8497b8a8abc5101ac5ce7/geojson?layers=10"

@@ -42,6 +42,7 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("inSection", state.inSection)
     put("sectionLimit", state.sectionLimitKph)
     put("roadLimit", state.roadLimitKph)
+    put("noData", state.noData)
     put("gpsOff", state.gpsOff)
     put("signCamera", state.signCameraOn)
     put("cameras", state.cameraCount)
@@ -145,6 +146,7 @@ fun decodeSnapshot(line: String): Snapshot {
         inSection = json.optBoolean("inSection") || json.has("sectionLimit"),
         sectionLimitKph = json.optionalInt("sectionLimit"),
         roadLimitKph = json.optionalInt("roadLimit"),
+        noData = json.optBoolean("noData"),
         gpsOff = json.optBoolean("gpsOff"),
         signCameraOn = json.optBoolean("signCamera"),
         cameraCount = json.optInt("cameras"),

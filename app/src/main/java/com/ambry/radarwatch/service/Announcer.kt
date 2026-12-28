@@ -24,6 +24,7 @@ import com.ambry.radarwatch.core.Texts
 import com.ambry.radarwatch.core.Tone
 import com.ambry.radarwatch.core.Units
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /** Plays the bundled Czech voice prompts back to back, lowering other audio meanwhile. */
@@ -38,9 +39,12 @@ class Announcer(
     private val thread = HandlerThread("announcer").apply { start() }
     private val handler = Handler(thread.looper)
 
+    /** Urgent prompts that have not started yet. */
+    private val urgentWaiting = AtomicInteger()
+
     /** [tone] and [prompt] differ from the usual only for the end of something. */
-    fun alert(type: AlertType, level: AlertLevel, tone: Tone = type.tone, prompt: Int? = voice(type)) =
-        play(listOfNotNull(prompt), listOf(tone), level)
+    fun alert(type: AlertType, level: AlertLevel, tone: Tone = type.tone, prompt: Int? = voice(type), distanceMeters: Double? = null) =
+        play(listOfNotNull(prompt), listOf(tone), level, distanceMeters?.let(::spoken), aboutCamera = type.kind?.isTraffic == false)
 
     fun voice(type: AlertType): Int? = when (type) {
         AlertType.RADIO -> R.raw.v_radio
@@ -62,15 +66,18 @@ class Announcer(
         CameraKind.ACCIDENT, CameraKind.HAZARD, CameraKind.JAM, CameraKind.WORKS, CameraKind.CLOSED -> null
     }
 
-    fun camera(kind: CameraKind, distanceMeters: Double, limitKph: Int?, speeding: Boolean, level: AlertLevel) {
+    /** An [urgent] one goes before all that waits and cuts off whatever is not about a camera. */
+    fun camera(kind: CameraKind, distanceMeters: Double, limitKph: Int?, speeding: Boolean, level: AlertLevel, urgent: Boolean) {
         val prompts = listOfNotNull(voice(kind)).toMutableList()
         val tone = AlertType.of(kind).tone
         LIMITS[limitKph?.let { Units.speed(it) }]?.let { prompts += it }
         if (speeding) prompts += R.raw.v_slow_down
-        // The recorded distances are in metres.
-        val distance = if (Units.imperial) null else DISTANCES.minBy { abs(it.first - distanceMeters) }.second
-        play(prompts, if (speeding) listOf(tone, Tone.SPEEDING) else listOf(tone), level, distance)
+        play(prompts, if (speeding) listOf(tone, Tone.SPEEDING) else listOf(tone), level, spoken(distanceMeters), !kind.isTraffic, urgent)
     }
+
+    /** The recorded distances are in metres. */
+    private fun spoken(distanceMeters: Double): Int? =
+        if (Units.imperial) null else DISTANCES.minBy { abs(it.first - distanceMeters) }.second
 
     fun say(tone: Tone, vararg prompts: Int) = play(prompts.toList(), listOf(tone), AlertLevel.VOICE)
 
@@ -87,13 +94,16 @@ class Announcer(
     }
 
     /** Prompts queue up, so [distance] is left out when it would no longer be true. */
-    private fun play(prompts: List<Int>, tones: List<Tone>, level: AlertLevel, distance: Int? = null) {
+    private fun play(
+        prompts: List<Int>, tones: List<Tone>, level: AlertLevel, distance: Int? = null, aboutCamera: Boolean = false, urgent: Boolean = false,
+    ) {
         val sound = if (level == AlertLevel.BEEP && mode() == SoundMode.VOICE) SoundMode.BEEP else mode()
         if (sound == SoundMode.SILENT || level == AlertLevel.CARD || level == AlertLevel.OFF) return
         val asked = SystemClock.elapsedRealtime()
-        handler.post {
+        val speak = Runnable {
+            if (urgent) urgentWaiting.decrementAndGet()
             val waited = SystemClock.elapsedRealtime() - asked
-            if (waited > EXPIRED_MS) return@post
+            if (waited > EXPIRED_MS) return@Runnable
             val spoken = if (distance == null || waited > STALE_MS) prompts else prompts.take(1) + distance + prompts.drop(1)
             val bluetooth = playsOverBluetooth()
             // A car radio falls asleep in silence and swallows the beginning of whatever wakes it up.
@@ -111,10 +121,16 @@ class Announcer(
                 .setAudioAttributes(ATTRIBUTES).build()
             audio.requestAudioFocus(focus)
             try {
-                writeAndWait(pcm, if (bluetooth) BLUETOOTH_DELAY_MS else SPEAKER_DELAY_MS)
+                writeAndWait(pcm, if (bluetooth) BLUETOOTH_DELAY_MS else SPEAKER_DELAY_MS, givesWay = !aboutCamera)
             } finally {
                 audio.abandonAudioFocusRequest(focus)
             }
+        }
+        if (urgent) {
+            urgentWaiting.incrementAndGet()
+            handler.postAtFrontOfQueue(speak)
+        } else {
+            handler.post(speak)
         }
     }
 
@@ -126,8 +142,11 @@ class Announcer(
         return outputs.any { it.type in BLUETOOTH_OUTPUTS }
     }
 
-    /** [delayMs] is how much longer than the phone thinks the last word is on its way to the speaker. */
-    private fun writeAndWait(pcm: ByteArray, delayMs: Long) {
+    /**
+     * [delayMs] is how much longer than the phone thinks the last word is on its way to the speaker. What [givesWay] is
+     * cut off by an urgent prompt.
+     */
+    private fun writeAndWait(pcm: ByteArray, delayMs: Long, givesWay: Boolean) {
         val track = try {
             AudioTrack.Builder()
                 .setAudioAttributes(ATTRIBUTES)
@@ -151,8 +170,11 @@ class Announcer(
             }
             track.play()
             val frames = pcm.size / 2
-            val lengthMs = frames * 1000L / SAMPLE_RATE
-            Thread.sleep(lengthMs)
+            val endsAt = SystemClock.elapsedRealtime() + frames * 1000L / SAMPLE_RATE
+            while (SystemClock.elapsedRealtime() < endsAt) {
+                if (givesWay && urgentWaiting.get() > 0) return
+                Thread.sleep(20)
+            }
             // The output may have opened late, and releasing the track would cut the end off.
             val deadline = SystemClock.elapsedRealtime() + MAX_LATE_MS
             while (track.playbackHeadPosition < frames && SystemClock.elapsedRealtime() < deadline) Thread.sleep(20)

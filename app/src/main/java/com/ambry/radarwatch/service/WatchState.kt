@@ -18,6 +18,8 @@ data class WatchState(
     val sectionLimitKph: Int? = null,
     /** Limit of the road under the car, null when the map does not know it. */
     val roadLimitKph: Int? = null,
+    /** No cameras are stored for the area under the car, so a clear road means nothing. */
+    val noData: Boolean = false,
     /** Location is switched off in the phone, so nothing can be watched. */
     val gpsOff: Boolean = false,
     val signCameraOn: Boolean = false,
