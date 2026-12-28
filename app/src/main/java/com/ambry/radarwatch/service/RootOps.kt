@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.ui.MainActivity
 import java.io.File
@@ -19,6 +20,8 @@ object RootOps {
     private const val STATE_DIR = "/data/adb/radar-watch"
     private const val ASK_TIMEOUT_MS = 30_000L
     private const val ASK_PAUSE_MS = 20L
+    /** Start of an awk rule that remembers in d the display of the tasks listed below. */
+    private const val STACK_DISPLAY = "/^RootTask|^Stack/ { d = \$0; sub(/.*displayId=/, \"\", d); sub(/ .*/, \"\", d)"
     private val SAFE_COMPONENT = Regex("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")
 
     /**
@@ -105,8 +108,14 @@ object RootOps {
         if (!SAFE_COMPONENT.matches(name)) return false
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
         val start = "am start --display $display -f $flags -n '$name'"
-        // An app that is slow to start may fall asleep before it is ready, the second start wakes it up.
-        return ask((if (unlock) "wm dismiss-keyguard\n" else "") + "$start\nsleep 10\n$start")
+        // An app that opens its next screen by itself is sent to the main display by Android, over the map of the driver.
+        // It has to go back before it draws anything. An app that is slow to start may also fall asleep before it is
+        // ready, the second start wakes it up.
+        val back = "end=\$((SECONDS + 10))\nwhile [ \$SECONDS -lt \$end ]; do\n" +
+            "id=\$(am stack list | awk '$STACK_DISPLAY; id = \$2; sub(/id=/, \"\", id) } " +
+            "/ ${activity.packageName}\\/.*topActivity=/ { if (d == ${Display.DEFAULT_DISPLAY}) print id }')\n" +
+            "[ -n \"\$id\" ] && am display move-stack \$id $display\ndone"
+        return ask((if (unlock) "wm dismiss-keyguard\n" else "") + "$start\n$back\n$start")
     }
 
     fun pressBack(display: Int): Boolean = ask("input -d $display keyevent 4")
@@ -119,7 +128,7 @@ object RootOps {
 
     /** Whether the app has something on the [display]. A task that was killed stays in the list, only without an activity. */
     fun isOpen(name: String, display: Int, visible: Boolean = false): Boolean = ask(
-        "am stack list | awk '/^RootTask|^Stack/ { d = \$0; sub(/.*displayId=/, \"\", d); sub(/ .*/, \"\", d) } " +
+        "am stack list | awk '$STACK_DISPLAY } " +
             "/ $name\\/.*${if (visible) "visible=true.*" else ""}topActivity=/ { if (d == $display) found = 1 } END { exit !found }'",
     )
 
