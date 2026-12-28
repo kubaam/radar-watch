@@ -79,6 +79,7 @@ The numbers cover only places **in the database**, and that is not complete: of 
 - **Sounds:** every warning has its own. A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high. For traffic the voice adds only the distance. In the settings each kind can have a voice, a beep, only a card, or be off.
 - **Dashcam** records 1080p at 30 fps and saves the last 1, 3 or 5 minutes on demand. Clips are saved to `Movies/RadarWatch`, since Android 11 with speed and position as subtitles.
 - **Layout:** drag the edge of the panel, move and resize the dashcam window with your fingers, and set the size of icons and roads, the range of the map, the side of the panel and what is shown.
+- **Debug log** stays in the phones. It is sent to a private repository only from a phone where you enter a key to it.
 - **Updates** come from GitHub releases, are verified and installed only after parking.
 
 ## Data

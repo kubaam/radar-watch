@@ -183,6 +183,9 @@ class PhoneActions(
     val loadBackup: () -> Unit,
     val saveLog: () -> Unit,
     val loadLog: suspend () -> List<String>,
+    val sendsLog: () -> Boolean,
+    /** The key to the repository with logs, empty to stop sending. */
+    val setLogKey: (String) -> Unit,
     val receivesClips: () -> Boolean,
     val setReceiveClips: (Boolean) -> Unit,
 )

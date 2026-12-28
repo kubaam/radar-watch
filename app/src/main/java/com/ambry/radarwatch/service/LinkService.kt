@@ -132,6 +132,7 @@ class LinkService : Service() {
     private val checkUpdate = object : Runnable {
         override fun run() {
             if (settings.controller) AppUpdater.run(this@LinkService)
+            LogUploader.run(this@LinkService)
             mainHandler.postDelayed(this, UPDATE_CHECK_MS)
         }
     }
@@ -654,7 +655,7 @@ class LinkService : Service() {
         private const val BLUETOOTH_PART = 64 * 1024
         private const val RIDE_PART = 16 * 1024
         private const val RIDE_PAUSE_MS = 1_000L
-        private const val UPDATE_CHECK_MS = 30 * 60_000L
+        private const val UPDATE_CHECK_MS = 5 * 60_000L
         const val HEARTBEAT_MS = 5_000L
         private const val AWAKE_MS = 30_000L
         private const val REPLY_MS = 20_000L

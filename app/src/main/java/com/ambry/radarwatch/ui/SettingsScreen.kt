@@ -37,8 +37,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ambry.radarwatch.core.AlertEngine
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
@@ -54,6 +56,7 @@ import com.ambry.radarwatch.core.Turn
 import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.HiddenWaze
+import com.ambry.radarwatch.service.LogUploader
 import com.ambry.radarwatch.service.UpdateState
 import com.ambry.radarwatch.service.WatchState
 import java.text.SimpleDateFormat
@@ -465,6 +468,7 @@ private fun LogCard(link: LinkView, phone: PhoneActions) = Card(tr("Ladicí záz
         TextButton({ open = !open }) { Text(if (open) tr("Skrýt", "Hide") else tr("Zobrazit", "Show"), color = SignWhite) }
         TextButton(phone.saveLog) { Text(tr("Uložit do souboru", "Save to a file"), color = SignWhite) }
     }
+    LogSending(phone)
     if (open) {
         val lines by produceState(emptyList<String>()) {
             while (true) {
@@ -475,6 +479,38 @@ private fun LogCard(link: LinkView, phone: PhoneActions) = Card(tr("Ladicí záz
         if (lines.isEmpty()) Text(tr("Zatím prázdný", "Empty so far"), color = Muted, fontSize = 14.sp)
         for (line in lines) Text(line, Modifier.padding(top = 2.dp), SignWhite, 12.sp, lineHeight = 15.sp)
     }
+}
+
+/** One phone with the key is enough, the controlling one sends the log of the dash phone too. */
+@Composable
+private fun LogSending(phone: PhoneActions) {
+    var sends by remember { mutableStateOf(phone.sendsLog()) }
+    var asks by rememberSaveable { mutableStateOf(false) }
+    val status by LogUploader.status.collectAsStateWithLifecycle()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Labeled(
+            tr("Odesílat na GitHub", "Send to GitHub"),
+            if (sends) status ?: tr("Odešle se, jakmile bude internet", "It is sent as soon as there is internet")
+            else tr("Do soukromého repozitáře radar-watch-logs, jen s klíčem k němu. V záznamu jsou i zařízení kolem vás.", "To the private repository radar-watch-logs, only with a key to it. The log includes devices around you."),
+            Modifier.weight(1f),
+        )
+        TextButton({ if (sends) { phone.setLogKey(""); sends = false } else asks = true }) {
+            Text(if (sends) tr("Vypnout", "Turn off") else tr("Zadat klíč", "Enter a key"), color = SignWhite)
+        }
+    }
+    if (asks) LogKeyDialog({ phone.setLogKey(it); sends = true; asks = false }) { asks = false }
+}
+
+@Composable
+private fun LogKeyDialog(onKey: (String) -> Unit, onDismiss: () -> Unit) {
+    var key by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Klíč z GitHubu", "Key from GitHub")) },
+        text = { OutlinedTextField(key, { key = it.trim() }, singleLine = true, visualTransformation = PasswordVisualTransformation(), label = { Text("github_pat_…") }) },
+        confirmButton = { TextButton({ onKey(key) }, enabled = LogUploader.isToken(key)) { Text(tr("Uložit", "Save")) } },
+        dismissButton = { TextButton(onDismiss) { Text(tr("Zrušit", "Cancel")) } },
+    )
 }
 
 @Composable

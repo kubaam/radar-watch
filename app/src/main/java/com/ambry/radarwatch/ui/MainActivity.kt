@@ -62,6 +62,7 @@ import com.ambry.radarwatch.service.HiddenWaze
 import com.ambry.radarwatch.service.DebugLog
 import com.ambry.radarwatch.service.LinkService
 import com.ambry.radarwatch.service.LinkState
+import com.ambry.radarwatch.service.LogUploader
 import com.ambry.radarwatch.service.READS_OTHER_APPS
 import com.ambry.radarwatch.service.RootOps
 import com.ambry.radarwatch.service.ScreenReportReader
@@ -302,6 +303,8 @@ class MainActivity : ComponentActivity() {
         loadBackup = { backupSource.launch(arrayOf("*/*")) },
         saveLog = { logTarget.launch("radar-watch-log-${LocalDate.now()}.txt") },
         loadLog = { withContext(Dispatchers.IO) { DebugLog.tail(logDir(), 150) } },
+        sendsLog = { LogUploader.hasToken(this) },
+        setLogKey = { LogUploader.setToken(this, it) },
         receivesClips = { settings.receiveClips },
         setReceiveClips = { settings.receiveClips = it },
     )
