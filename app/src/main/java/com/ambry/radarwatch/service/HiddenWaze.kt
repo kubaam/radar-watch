@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.Context
 import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplayConfig
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -33,14 +32,15 @@ class HiddenWaze(private val context: Context) {
      * the car is about to set off: Radar Watch covers the Waze of the driver then, and it has to be noticed before.
      */
     fun run(wanted: Boolean, soon: Boolean = false) {
+        val busy = opening // Before the screen, because it is written after it.
         val open = screen
         when {
-            !wanted && open == null && !opening -> shell.execute {
+            !wanted && open == null && !busy -> shell.execute {
                 unmute() // The app may have died during a drive.
                 driversOwn = soon && (driversOwn || isInFront())
             }
             !wanted -> close()
-            open == null -> if (!opening) open()
+            open == null -> if (!busy) open()
             displays.getDisplay(open.id) == null -> close() // Its process has died, the next call makes a new one.
             SystemClock.elapsedRealtime() - checkedAt > CHECK_MS -> launch(open.id)
         }
@@ -75,14 +75,7 @@ class HiddenWaze(private val context: Context) {
     @SuppressLint("WrongConstant") // Because of DESTROY_CONTENT_ON_REMOVAL.
     private fun ownScreen(): Screen? {
         val pictures = HiddenDisplay.drain(WIDTH, HEIGHT)
-        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            displays.createVirtualDisplay(
-                VirtualDisplayConfig.Builder(NAME, WIDTH, HEIGHT, DENSITY).setSurface(pictures.surface).setFlags(FLAGS)
-                    .setRequestedRefreshRate(PICTURES_PER_SECOND).build(),
-            )
-        } else {
-            displays.createVirtualDisplay(NAME, WIDTH, HEIGHT, DENSITY, pictures.surface, FLAGS)
-        }
+        val display = HiddenDisplay.create(displays, NAME, pictures, FLAGS)
         if (display == null) {
             pictures.close()
             return null
@@ -101,6 +94,7 @@ class HiddenWaze(private val context: Context) {
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         val unlock = keyguard.isKeyguardLocked && !keyguard.isKeyguardSecure
         shell.execute {
+            if (screen?.id != id) return@execute // Closed in the meantime.
             if (RootOps.isOpen(PACKAGE, id)) return@execute
             // The driver navigates with it, so it stays on the screen and keeps its voice. It is read there as well.
             driversOwn = driversOwn || isInFront()
@@ -157,7 +151,7 @@ class HiddenWaze(private val context: Context) {
         private const val DISPLAY_PAUSE_MS = 100L
 
         /** Warnings stay for seconds, so more would only heat the phone. */
-        private const val PICTURES_PER_SECOND = 10f
+        const val PICTURES_PER_SECOND = 10f
 
         /** Closes what is on the display together with it, should this app die. Not in the SDK, Android ignores what it does not know. */
         private const val DESTROY_CONTENT_ON_REMOVAL = 1 shl 8

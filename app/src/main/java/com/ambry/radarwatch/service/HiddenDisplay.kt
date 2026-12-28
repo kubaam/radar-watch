@@ -5,7 +5,9 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
@@ -36,10 +38,19 @@ object HiddenDisplay {
         val threads = Class.forName("android.app.ActivityThread")
         val context = threads.getMethod("getSystemContext").invoke(threads.getMethod("systemMain").invoke(null)) as Context
         val pictures = drain(HiddenWaze.WIDTH, HiddenWaze.HEIGHT)
-        display = context.getSystemService(DisplayManager::class.java)
-            .createVirtualDisplay(args[0], HiddenWaze.WIDTH, HiddenWaze.HEIGHT, HiddenWaze.DENSITY, pictures.surface, FLAGS)
+        display = create(context.getSystemService(DisplayManager::class.java), args[0], pictures, FLAGS)
         Looper.loop()
     }
+
+    fun create(displays: DisplayManager, name: String, pictures: ImageReader, flags: Int): VirtualDisplay? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            displays.createVirtualDisplay(
+                VirtualDisplayConfig.Builder(name, HiddenWaze.WIDTH, HiddenWaze.HEIGHT, HiddenWaze.DENSITY)
+                    .setSurface(pictures.surface).setFlags(flags).setRequestedRefreshRate(HiddenWaze.PICTURES_PER_SECOND).build(),
+            )
+        } else {
+            displays.createVirtualDisplay(name, HiddenWaze.WIDTH, HiddenWaze.HEIGHT, HiddenWaze.DENSITY, pictures.surface, flags)
+        }
 
     /** Nobody looks at the pictures, but Waze would stop drawing if they were not taken away. */
     fun drain(width: Int, height: Int): ImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).apply {
