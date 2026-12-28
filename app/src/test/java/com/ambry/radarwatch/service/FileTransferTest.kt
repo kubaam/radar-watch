@@ -83,6 +83,15 @@ class FileTransferTest {
     }
 
     @Test
+    fun `a locked dash phone does not make the piece downloaded so far disappear`() {
+        dash.remove(log)
+        val receiver = receiver()
+        receiver.onLine(part(receiver.onLine(offers())!!))
+        assertNull(receiver.onLine(encodeOffers(emptyList(), complete = false).substring(FILE_LINE.length)))
+        assertEquals(FileReceiver.Ask(clip, 300), receiver.onLine(offers()))
+    }
+
+    @Test
     fun `clips can be refused and logs still come`() {
         wanted = false
         download(receiver())

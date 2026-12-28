@@ -8,7 +8,7 @@ enum class RadioNews { FOUND, CLOSE }
  * to come twice. A transmitter that goes along with the car for minutes is the driver's own or in the next car and falls silent.
  */
 class RadioTracker {
-    private class Track(var lastMs: Long, val firstMs: Long) {
+    private class Track(var lastMs: Long, var firstMs: Long) {
         var sightings = 0
         var told: RadioNews? = null
     }
@@ -20,12 +20,15 @@ class RadioTracker {
     fun onSighting(mac: String, rssi: Int?, nowMs: Long, checked: Boolean = false, maker: String = mac): RadioNews? {
         tracks.values.removeAll { nowMs - it.lastMs > FORGET_MS }
         val track = tracks.getOrPut(mac) { Track(nowMs - MIN_GAP_MS, nowMs) }
+        // Met again, for example at the next crossroads: that is no companion.
+        if (nowMs - track.lastMs > COMPANION_GAP_MS) track.firstMs = nowMs
         val separate = nowMs - track.lastMs >= MIN_GAP_MS
         if (separate) {
             track.sightings++
             track.lastMs = nowMs
         }
-        if (nowMs - track.firstMs > COMPANION_MS) return null
+        // Even what was heard from afar for minutes is news once it comes close.
+        if (nowMs - track.firstMs > COMPANION_MS && (rssi == null || rssi < CLOSE_DBM)) return null
         val news = when {
             rssi != null && rssi >= CLOSE_DBM -> RadioNews.CLOSE
             checked || track.sightings >= 2 -> RadioNews.FOUND
@@ -45,7 +48,9 @@ class RadioTracker {
     private companion object {
         /** About 30 m in the open. */
         const val CLOSE_DBM = -65
-        const val MAKER_QUIET_MS = 60_000L
+        /** Short, because a radio in a shop must not hide the police car behind it. */
+        const val MAKER_QUIET_MS = 15_000L
+        const val COMPANION_GAP_MS = 60_000L
         const val MIN_GAP_MS = 1_000L
         const val COMPANION_MS = 3 * 60_000L
         /** A companion is heard far more often, and equipment passed again on the way back must be told again. */

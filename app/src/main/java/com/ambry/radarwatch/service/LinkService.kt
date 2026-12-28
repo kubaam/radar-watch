@@ -18,6 +18,7 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -296,10 +297,37 @@ class LinkService : Service() {
         /** Files for the other phone. It asks for one piece after another, so there is never more than one. */
         private val answers = LinkedBlockingQueue<String>()
         private var askedForFiles = false
-        private val askForFiles = Runnable { send("files", true) }
+        @Volatile private var listedMs = 0L
+        private var publishTries = 0
+        private val askForFiles = Runnable {
+            listedMs = SystemClock.elapsedRealtime()
+            send("files", true)
+        }
         private val receiver = FileReceiver(
             clips.incomingDir, logsDir, wantsClips = { settings.receiveClips }, isDone = settings::hasReceived, hasRoom = clips::hasRoomFor,
-        ) { file -> clips.keepReceived(file).also { if (it) settings.addReceived(file.name) } }
+        ) { file ->
+            publishTries = 0
+            clips.keepReceived(file).also { if (it) settings.addReceived(file.name) }
+        }
+
+        init {
+            if (controller) forgetOtherPhone()
+        }
+
+        /** The log of a phone linked earlier would mix with the new one. */
+        private fun forgetOtherPhone() {
+            val owner = File(logsDir, "owner")
+            val id = address.hashCode().toString()
+            try {
+                if (owner.exists() && owner.readText() == id) return
+                logsDir.deleteRecursively()
+                logsDir.mkdirs()
+                owner.writeText(id)
+            } catch (e: IOException) {
+                Log.w(TAG, "The old log stays: ${e.message}")
+            }
+        }
+
         private val worker = thread(name = "link") { run() }
 
         fun close() {
@@ -476,7 +504,11 @@ class LinkService : Service() {
         /** Answers the other phone when it wants files, false when it wants something else. */
         private fun giveFiles(command: JSONObject, bluetooth: Boolean): Boolean {
             when (command.getString(NAME)) {
-                "files" -> answers += encodeOffers(DebugLog.files(DebugLog.ownDir(this@LinkService)).map { Offer(it.name, it.length()) } + clips.savedClips().take(MAX_OFFERS))
+                "files" -> {
+                    val given = clips.isUnlocked() && hasPower()
+                    val logs = DebugLog.files(DebugLog.ownDir(this@LinkService)).map { Offer(it.name, it.length()) }
+                    answers += encodeOffers(logs + if (hasPower()) clips.savedClips().take(MAX_OFFERS) else emptyList(), complete = given)
+                }
                 "fetch" -> {
                     // A parked phone would fall asleep in the middle of a clip.
                     wakeLock.acquire(AWAKE_MS)
@@ -492,6 +524,13 @@ class LinkService : Service() {
             return true
         }
 
+        /** Clips may take hours, which must not leave a parked phone with an empty battery. */
+        private fun hasPower(): Boolean {
+            val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return true
+            return battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 ||
+                battery.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) * 100 / battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1) >= CLIPS_BATTERY
+        }
+
         private fun readLog(name: String, at: Long, max: Int): ByteArray = try {
             readPart(File(DebugLog.ownDir(this@LinkService), name), at, max)
         } catch (e: IOException) {
@@ -503,15 +542,18 @@ class LinkService : Service() {
 
         private fun takeFiles(line: String, bluetooth: Boolean) {
             val ask = receiver.onLine(line)
+            val now = SystemClock.elapsedRealtime()
             LinkState.flow.update { it.copy(download = receiver.progress) }
             if (ask == null) {
                 DebugLog.prune(logsDir)
-                if (clips.hasWaiting() && clips.isUnlocked()) clips.publishWaiting()
+                // What the gallery refuses for good would be copied again and again.
+                if (clips.hasWaiting() && clips.isUnlocked() && publishTries < MAX_PUBLISH_TRIES && !clips.publishWaiting()) publishTries++
                 later(FILES_AGAIN_MS, askForFiles)
                 return
             }
             wakeLock.acquire(AWAKE_MS)
-            val next = Runnable { send("fetch", JSONObject().put("name", ask.name).put("at", ask.at)) }
+            // The log grows during a long download, and new clips come. The answer continues the download.
+            val next = if (now - listedMs >= FILES_AGAIN_MS) askForFiles else Runnable { send("fetch", JSONObject().put("name", ask.name).put("at", ask.at)) }
             // Over Bluetooth a download takes time from listening for the police, so during a ride it only trickles.
             if (bluetooth && rides()) later(RIDE_PAUSE_MS, next) else next.run()
         }
@@ -604,6 +646,9 @@ class LinkService : Service() {
         private const val ID_NEAR = 4
         private const val EVENTS = 15
         private const val MAX_OFFERS = 200
+        private const val MAX_PUBLISH_TRIES = 5
+        /** Percent of the battery that lets clips go without a charger. */
+        private const val CLIPS_BATTERY = 50
         private const val FILES_AGAIN_MS = 15_000L
         private const val WIFI_PART = 256 * 1024
         private const val BLUETOOTH_PART = 64 * 1024

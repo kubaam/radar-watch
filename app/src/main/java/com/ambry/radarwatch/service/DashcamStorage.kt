@@ -90,11 +90,14 @@ class DashcamStorage(private val context: Context) {
 
     fun hasRoomFor(bytes: Long): Boolean = baseDir.usableSpace > bytes * 2 + RESERVE_BYTES
 
+    /** The second one exists only after the first unlock, and asking for it earlier would remember a wrong place. */
+    private fun clipDirs(): List<File> = if (isUnlocked()) listOf(waitingDir, savedDir) else listOf(waitingDir)
+
     /** Saved clips and their subtitles, the newest first. Those hidden before the first unlock are among them. */
     fun savedClips(): List<Offer> {
         val now = System.currentTimeMillis()
         // The muxer writes right into the final file.
-        val files = listOf(waitingDir, savedDir).flatMap { it.listFiles().orEmpty().toList() }
+        val files = clipDirs().flatMap { it.listFiles().orEmpty().toList() }
             .filter { isClip(it.name) && now - it.lastModified() > STILL_WRITTEN_MS }.map { Offer(it.name, it.length()) }
         return (files + galleryClips().map { (name, clip) -> Offer(name, clip.second) }).distinctBy { it.name }.sortedByDescending { it.name }
     }
@@ -126,7 +129,7 @@ class DashcamStorage(private val context: Context) {
     fun readClip(name: String, at: Long, max: Int): ByteArray {
         if (!isClip(name)) return ByteArray(0)
         return try {
-            val file = listOf(waitingDir, savedDir).map { File(it, name) }.firstOrNull(File::exists)
+            val file = clipDirs().map { File(it, name) }.firstOrNull(File::exists)
             if (file != null) return readPart(file, at, max)
             val uri = galleryClips()[name]?.first ?: return ByteArray(0)
             val clip = context.contentResolver.openFileDescriptor(uri, "r") ?: return ByteArray(0)
@@ -219,7 +222,10 @@ class DashcamStorage(private val context: Context) {
     }
 
     private fun exportJoined(chosen: List<Pair<SegmentInfo, Formats>>): String? {
-        val name = "RadarWatch_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(chosen.first().first.startMs))
+        val start = "RadarWatch_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(chosen.first().first.startMs))
+        // Two clips saved soon after each other begin with the same segment. The gallery numbers them by itself.
+        val name = generateSequence(0) { it + 1 }.map { if (it == 0) start else "$start ($it)" }
+            .first { free -> clipDirs().none { File(it, "$free.mp4").exists() } }
         val waiting = File(waitingDir, "$name.mp4")
         var waits = !isUnlocked()
         fun joinInto(file: File) = join(chosen, MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4))

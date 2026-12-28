@@ -83,6 +83,27 @@ class RadioTest {
     }
 
     @Test
+    fun `a radio in a shop does not hide the police car behind it`() {
+        assertEquals(RadioNews.FOUND, tracker.onSighting("shop", -92, 0, checked = true, maker = "Motorola Solutions"))
+        assertEquals(RadioNews.FOUND, tracker.onSighting("police", -90, 20_000, checked = true, maker = "Motorola Solutions"))
+    }
+
+    @Test
+    fun `what was weak for minutes is told when it comes close`() {
+        for (second in 0..200) tracker.onSighting("a", -90, second * 1_000L, checked = true, maker = "Axon")
+        assertEquals(RadioNews.CLOSE, tracker.onSighting("a", -55, 201_000, checked = true, maker = "Axon"))
+        assertNull(tracker.onSighting("a", -55, 202_000, checked = true, maker = "Axon"))
+    }
+
+    @Test
+    fun `a crowded street does not push the newest transmitter off the list`() {
+        val nearby = NearbyRadios()
+        for (i in 0 until 1_000) nearby.onHeard("m$i", null, null, -90, 1_000L + i)
+        nearby.onHeard("new", null, null, -50, 3_000)
+        assertEquals("Wi-Fi new -50 dBm", nearby.describe(3_000).first())
+    }
+
+    @Test
     fun `knows service radios by address`() {
         assertEquals("Airbus Tetrapol", RadioSignatures.match("c4:7c:8d:91:22:33", null))
         assertEquals("Sepura", RadioSignatures.match("00:1e:96:11:22:33", null))
@@ -134,14 +155,14 @@ class RadioTest {
     }
 
     @Test
-    fun `many addresses of one maker are told once a minute`() {
+    fun `many addresses of one maker are told every 15 seconds at most`() {
         assertEquals(RadioNews.FOUND, tracker.onSighting("a", -90, 0, checked = true, maker = "Axon"))
-        for (i in 1..50) assertNull(tracker.onSighting("fake$i", -90, i * 1_000L, checked = true, maker = "Axon"))
-        assertEquals("coming close is news", RadioNews.CLOSE, tracker.onSighting("b", -50, 51_000, checked = true, maker = "Axon"))
-        assertNull("too soon", tracker.onSighting("e", -90, 51_500, checked = true, maker = "Axon"))
-        assertEquals("still in range when the minute is over", RadioNews.FOUND, tracker.onSighting("e", -90, 112_000, checked = true, maker = "Axon"))
-        assertEquals("another maker", RadioNews.FOUND, tracker.onSighting("c", -90, 113_000, checked = true, maker = "Vitronic"))
-        assertEquals("a minute later", RadioNews.FOUND, tracker.onSighting("d", -90, 173_000, checked = true, maker = "Axon"))
+        for (i in 1..14) assertNull(tracker.onSighting("fake$i", -90, i * 1_000L, checked = true, maker = "Axon"))
+        assertEquals("coming close is news", RadioNews.CLOSE, tracker.onSighting("b", -50, 14_000, checked = true, maker = "Axon"))
+        assertNull("too soon", tracker.onSighting("e", -90, 14_500, checked = true, maker = "Axon"))
+        assertEquals("still in range when the quiet is over", RadioNews.FOUND, tracker.onSighting("e", -90, 30_000, checked = true, maker = "Axon"))
+        assertEquals("another maker", RadioNews.FOUND, tracker.onSighting("c", -90, 31_000, checked = true, maker = "Vitronic"))
+        assertEquals("later", RadioNews.FOUND, tracker.onSighting("d", -90, 46_000, checked = true, maker = "Axon"))
     }
 
     @Test

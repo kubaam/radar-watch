@@ -959,8 +959,6 @@ class WatchService : LifecycleService() {
         val news = transmitters.onSighting(id, rssi, now, checked, maker) ?: return
         val police = RadioSignatures.isPolice(maker)
         val strength = rssi?.let { " $it dBm" }.orEmpty()
-        event(tr("Vysílač $maker v dosahu ($id$strength)", "$maker transmitter in range ($id$strength)"))
-        if (police) markPatrolHere()
         val text = if (RadioSignatures.isServiceRadio(maker)) when (news) {
             RadioNews.CLOSE -> tr("Služební vysílačka $maker hned vedle", "$maker service radio right here")
             RadioNews.FOUND -> tr("V dosahu je služební vysílačka $maker", "$maker service radio in range")
@@ -969,6 +967,9 @@ class WatchService : LifecycleService() {
             RadioNews.FOUND -> tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range")
         }
         warn(Banner(Banner.Slot.RADIO, text, strength.trim(), if (police) CameraKind.PATROL else null), if (police) confirmPatrol() else null)
+        // After the voice, because the database may be busy with an update.
+        event(tr("Vysílač $maker v dosahu ($id$strength)", "$maker transmitter in range ($id$strength)"))
+        if (police) markPatrolHere()
     }
 
     /** Only on the map of this phone. Telling the group stays up to the driver, who sees whose equipment it is. */

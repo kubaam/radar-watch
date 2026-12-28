@@ -17,14 +17,17 @@ class NearbyRadios {
             known.lastMs = nowMs
             return
         }
+        // Phones, watches and headphones are no use and belong to strangers.
+        if (record != null && RadioSignatures.isConsumer(record)) return
         if (heard.size >= MAX) heard.values.removeAll { nowMs - it.lastMs > KEEP_MS }
-        if (heard.size < MAX) heard[mac] = Heard(name, record, rssi, nowMs)
+        if (heard.size >= MAX) heard.remove(heard.minBy { it.value.lastMs }.key)
+        heard[mac] = Heard(name, record, rssi, nowMs)
     }
 
-    /** The strongest first. Ordinary phones, watches and headphones are left out: they are no use and belong to strangers. */
+    /** The strongest first. */
     @Synchronized
     fun describe(nowMs: Long): List<String> = heard.entries
-        .filter { (_, it) -> nowMs - it.lastMs <= KEEP_MS && it.record?.let(RadioSignatures::isConsumer) != true }
+        .filter { (_, it) -> nowMs - it.lastMs <= KEEP_MS }
         .sortedByDescending { it.value.rssi }
         .take(MAX_LINES)
         .map { (mac, it) ->

@@ -2,6 +2,7 @@ package com.ambry.radarwatch.service
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,8 +21,9 @@ private val CLIP = Regex("RadarWatch_[0-9_]+(?: \\(\\d+\\))?\\.(?:mp4|srt)")
 /** The name comes from the other phone and becomes a path here. */
 fun isClip(name: String): Boolean = CLIP.matches(name)
 
-fun encodeOffers(offers: List<Offer>): String =
-    FILE_LINE + JSONObject().put("offers", JSONArray(offers.map { JSONObject().put("name", it.name).put("size", it.size) }))
+/** Not [complete] when more files may exist, but cannot be given now. */
+fun encodeOffers(offers: List<Offer>, complete: Boolean = true): String =
+    FILE_LINE + JSONObject().put("complete", complete).put("offers", JSONArray(offers.map { JSONObject().put("name", it.name).put("size", it.size) }))
 
 fun encodePart(name: String, at: Long, data: ByteArray): String =
     FILE_LINE + JSONObject().put("file", name).put("at", at).put("data", Base64.getEncoder().encodeToString(data))
@@ -58,7 +60,7 @@ class FileReceiver(
             // The dash phone started its log again, for example after a reinstall.
             for (offer in offers) if (DebugLog.isLog(offer.name) && place(offer).length() > offer.size) place(offer).delete()
             // Pieces of clips that are gone from the dash phone.
-            incoming.listFiles().orEmpty().filter { file -> offers.none { it.name == file.name } }.forEach { it.delete() }
+            if (json.optBoolean("complete")) incoming.listFiles().orEmpty().filter { file -> offers.none { it.name == file.name } }.forEach { it.delete() }
         } else {
             take(json.getString("file"), json.getLong("at"), Base64.getDecoder().decode(json.getString("data")))
         }
@@ -77,7 +79,13 @@ class FileReceiver(
             return
         }
         file.parentFile?.mkdirs()
-        FileOutputStream(file, true).use { it.write(data) }
+        try {
+            FileOutputStream(file, true).use { it.write(data) }
+        } catch (e: IOException) { // A full storage here must not end the link.
+            skipped += name
+            DebugLog.add("$name was not stored: ${e.message}")
+            return
+        }
         if (!isClip(name) || file.length() < offer.size) return
         if (file.length() > offer.size || !finish(file)) {
             skipped += name
