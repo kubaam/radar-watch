@@ -27,8 +27,7 @@ class RadioTracker {
             track.sightings++
             track.lastMs = nowMs
         }
-        // Even what was heard from afar for minutes is news once it comes close.
-        if (nowMs - track.firstMs > COMPANION_MS && (rssi == null || rssi < CLOSE_DBM)) return null
+        if (nowMs - track.firstMs > COMPANION_MS) return null
         val news = when {
             rssi != null && rssi >= CLOSE_DBM -> RadioNews.CLOSE
             checked || track.sightings >= 2 -> RadioNews.FOUND

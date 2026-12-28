@@ -89,10 +89,10 @@ class RadioTest {
     }
 
     @Test
-    fun `what was weak for minutes is told when it comes close`() {
-        for (second in 0..200) tracker.onSighting("a", -90, second * 1_000L, checked = true, maker = "Axon")
-        assertEquals(RadioNews.CLOSE, tracker.onSighting("a", -55, 201_000, checked = true, maker = "Axon"))
-        assertNull(tracker.onSighting("a", -55, 202_000, checked = true, maker = "Axon"))
+    fun `equipment met again after a break is no companion`() {
+        assertEquals(RadioNews.FOUND, tracker.onSighting("a", -90, 0, checked = true, maker = "Axon"))
+        assertNull(tracker.onSighting("a", -90, 100_000, checked = true, maker = "Axon"))
+        assertEquals(RadioNews.CLOSE, tracker.onSighting("a", -55, 200_000, checked = true, maker = "Axon"))
     }
 
     @Test
