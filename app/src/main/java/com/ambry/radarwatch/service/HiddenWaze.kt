@@ -21,18 +21,11 @@ import java.util.concurrent.Executors
 class HiddenWaze(private val context: Context) {
     private class Screen(val display: VirtualDisplay, val pictures: ImageReader)
 
-    private val shell = Executors.newSingleThreadExecutor()
     private var screen: Screen? = null
 
     fun run(wanted: Boolean) {
         if (wanted == (screen != null)) return
         if (wanted) open() else close()
-    }
-
-    /** Nothing may be asked of it afterwards. */
-    fun release() {
-        close()
-        shell.shutdown()
     }
 
     @SuppressLint("WrongConstant") // Because of DESTROY_CONTENT_ON_REMOVAL.
@@ -59,7 +52,11 @@ class HiddenWaze(private val context: Context) {
         val unlock = keyguard.isKeyguardLocked && !keyguard.isKeyguardSecure
         val id = display.display.displayId
         displayId = id
-        shell.execute { if (!RootOps.openOnDisplay(waze, id, unlock)) Log.w(TAG, "Waze did not open on display $id") }
+        shell.execute {
+            // Its warnings are announced by this app, two voices at once would only disturb.
+            if (!RootOps.setMuted(PACKAGE, true)) Log.w(TAG, "Waze could not be muted")
+            if (!RootOps.openOnDisplay(waze, id, unlock)) Log.w(TAG, "Waze did not open on display $id")
+        }
     }
 
     private fun close() {
@@ -69,6 +66,7 @@ class HiddenWaze(private val context: Context) {
         shell.execute {
             // First, or Android would move it to the driver's screen.
             RootOps.stopApp(PACKAGE)
+            RootOps.setMuted(PACKAGE, false) // Opened by hand, it speaks again.
             old.display.release()
             old.pictures.close()
         }
@@ -82,6 +80,9 @@ class HiddenWaze(private val context: Context) {
             private set
 
         private const val TAG = "RadarWatch"
+
+        /** One for all, so that a service that starts again waits until the previous one has closed Waze. */
+        private val shell = Executors.newSingleThreadExecutor()
         // On its side: upright, Waze unfolds its list of places and shows no warnings.
         const val WIDTH = 960
         const val HEIGHT = 540

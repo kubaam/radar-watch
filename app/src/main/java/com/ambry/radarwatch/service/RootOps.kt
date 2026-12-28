@@ -2,6 +2,7 @@ package com.ambry.radarwatch.service
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.ui.MainActivity
@@ -99,12 +100,19 @@ object RootOps {
         val name = activity.flattenToString()
         // The other app chose the name of its activity, and this goes to a root shell.
         if (!SAFE_COMPONENT.matches(name)) return false
-        val start = "am start --display $display -n '$name'"
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+        val start = "am start --display $display -f $flags -n '$name'"
         // An app that is slow to start may fall asleep before it is ready, the second start wakes it up.
         return run((if (unlock) "wm dismiss-keyguard\n" else "") + "$start\nsleep 10\n$start")
     }
 
     fun pressBack(display: Int): Boolean = run("input -d $display keyevent 4")
+
+    /** Takes the sound from another app, and with it the right to turn down the driver's music. */
+    fun setMuted(name: String, muted: Boolean): Boolean {
+        val mode = if (muted) "ignore" else "default"
+        return run("appops set $name PLAY_AUDIO $mode && appops set $name TAKE_AUDIO_FOCUS $mode")
+    }
 
     fun stopApp(name: String): Boolean = run("am force-stop $name")
 

@@ -428,7 +428,7 @@ class WatchService : LifecycleService() {
         radio.stop()
         monitor.stop()
         roadCamera.release()
-        waze.release()
+        waze.run(false)
         announcer.release()
         wakeLock.release()
         WatchState.flow.update {
