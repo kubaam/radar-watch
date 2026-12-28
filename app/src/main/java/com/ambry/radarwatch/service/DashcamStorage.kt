@@ -94,7 +94,7 @@ class DashcamStorage(private val context: Context) {
     fun savedClips(): List<Offer> {
         val now = System.currentTimeMillis()
         // The muxer writes right into the final file.
-        val files = (waitingDir.listFiles().orEmpty() + savedDir.listFiles().orEmpty())
+        val files = listOf(waitingDir, savedDir).flatMap { it.listFiles().orEmpty().toList() }
             .filter { isClip(it.name) && now - it.lastModified() > STILL_WRITTEN_MS }.map { Offer(it.name, it.length()) }
         return (files + galleryClips().map { (name, clip) -> Offer(name, clip.second) }).distinctBy { it.name }.sortedByDescending { it.name }
     }

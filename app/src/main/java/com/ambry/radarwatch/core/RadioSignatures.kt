@@ -5,6 +5,9 @@ data class Transmitter(val maker: String, val id: String)
 
 /** Matches Wi-Fi and Bluetooth transmitters against makers of speed-enforcement and police equipment. */
 object RadioSignatures {
+    // Declared before the prefixes that use it.
+    private const val MOTOROLA = "Motorola Solutions"
+
     /** Tattile has collected many small blocks over the years. Read from the registry on 2026-12-28. */
     private val tattile = listOf(
         "DC4A9E6", "0000A5", "002031", "0020B3", "004075", "00408E", "00604F", "008046", "009043", "00908B", "00A080",
@@ -130,8 +133,6 @@ object RadioSignatures {
     private const val SERIAL_LENGTH = 9
     private val SERIAL = Regex("[0-9A-Z]{$SERIAL_LENGTH}")
     private val AXON_SERIAL = Regex("\u0002([0-9A-Z]{9})")
-
-    private const val MOTOROLA = "Motorola Solutions"
 
     /**
      * Radios of the police, but also of guards, shops and factories. They warn from the first broadcast all the same:
