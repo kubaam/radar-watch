@@ -114,6 +114,9 @@ object RootOps {
         return run("appops set $name PLAY_AUDIO $mode && appops set $name TAKE_AUDIO_FOCUS $mode")
     }
 
+    /** Whether the app has something on a display. A task that was killed stays in the list, only without an activity. */
+    fun isOpen(name: String): Boolean = run("am stack list | grep -q 'taskId=.* $name/.*topActivity='")
+
     fun stopApp(name: String): Boolean = run("am force-stop $name")
 
     fun switchLocationOn(): Boolean = run("cmd location set-location-enabled true")

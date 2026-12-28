@@ -11,6 +11,7 @@ import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.Executors
 
@@ -22,15 +23,21 @@ class HiddenWaze(private val context: Context) {
     private class Screen(val display: VirtualDisplay, val pictures: ImageReader)
 
     private var screen: Screen? = null
+    private var checkedAt = 0L
 
+    /** Called again and again during a drive, so that Waze comes back when it crashed or Android closed it. */
     fun run(wanted: Boolean) {
-        if (wanted == (screen != null)) return
-        if (wanted) open() else close()
+        val open = screen
+        when {
+            !wanted -> close()
+            open == null -> open()
+            SystemClock.elapsedRealtime() - checkedAt > CHECK_MS -> launch(open.display.display.displayId, onlyIfGone = true)
+        }
     }
 
     @SuppressLint("WrongConstant") // Because of DESTROY_CONTENT_ON_REMOVAL.
     private fun open() {
-        val waze = context.packageManager.getLaunchIntentForPackage(PACKAGE)?.component ?: return
+        if (component() == null) return
         val pictures = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2)
         // Nobody looks at the pictures, but Waze would stop drawing if they were not taken away.
         pictures.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, Handler(Looper.getMainLooper()))
@@ -48,11 +55,20 @@ class HiddenWaze(private val context: Context) {
             return
         }
         screen = Screen(display, pictures)
+        displayId = display.display.displayId
+        launch(display.display.displayId, onlyIfGone = false)
+    }
+
+    private fun component() = context.packageManager.getLaunchIntentForPackage(PACKAGE)?.component
+
+    private fun launch(id: Int, onlyIfGone: Boolean) {
+        val waze = component() ?: return
+        checkedAt = SystemClock.elapsedRealtime()
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         val unlock = keyguard.isKeyguardLocked && !keyguard.isKeyguardSecure
-        val id = display.display.displayId
-        displayId = id
         shell.execute {
+            if (onlyIfGone && RootOps.isOpen(PACKAGE)) return@execute
+            Log.i(TAG, "Opening Waze on display $id")
             // Its warnings are announced by this app, two voices at once would only disturb.
             if (!RootOps.setMuted(PACKAGE, true)) Log.w(TAG, "Waze could not be muted")
             if (!RootOps.openOnDisplay(waze, id, unlock)) Log.w(TAG, "Waze did not open on display $id")
@@ -87,6 +103,8 @@ class HiddenWaze(private val context: Context) {
         const val WIDTH = 960
         const val HEIGHT = 540
         private const val DENSITY = 200
+        /** Longer than Waze needs to start. */
+        private const val CHECK_MS = 25_000L
         private const val NAME = "Radar Watch"
 
         /** Warnings stay for seconds, so more would only heat the phone. */
