@@ -111,7 +111,7 @@ Aplikace ohlásí začátek a konec úseku, průměrnou rychlost nepočítá. Ú
 - Když GPS vypadne (tunel), aplikace až 30 s odhaduje polohu z poslední rychlosti a směru.
 - Po restartu telefonu se hlídání spustí samo, i když telefon ještě nikdo neodemkl.
 - Kamera se vypne, když se telefon přehřívá.
-- Každé varování má vlastní zvuk: radar pípne dvakrát, hlídka houká jako siréna, úsek stoupá, rychlá jízda pípá rychle a vysoko. Doprava má vlastní melodii a hlas k ní řekne jen vzdálenost.
+- Každé varování má vlastní zvuk: radar pípne dvakrát, hlídka houká jako siréna, úsek stoupá, rychlá jízda pípá rychle a vysoko. U dopravy řekne hlas jen vzdálenost. V nastavení si u každého druhu zvolíte hlas, pípnutí, jen kartu, nebo vypnuto.
 - Zvuk má tři režimy: hlas, jen pípání, ticho. Při hovoru jen pípá. Do autorádia přes Bluetooth pošle nejdřív půl sekundy ticha, aby nespolklo začátek. V tichu varuje obrazovka a oznámení. Hlasitost jde snížit.
 - Radar se známým limitem může mlčet, dokud limit dodržujete. Kamery na semaforech a měřené úseky jdou vypnout.
 - Když radar na místě není, klepněte na „Není tu“. Tlačítko se ukáže 300 m před ním a zůstane 20 sekund. Skrytá místa jde v nastavení vrátit.

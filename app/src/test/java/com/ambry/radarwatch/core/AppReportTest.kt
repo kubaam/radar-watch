@@ -33,6 +33,25 @@ class AppReportTest {
     }
 
     @Test
+    fun `an average speed on the panel of a trip is not a section`() {
+        for (label in listOf("Average speed", "Velocidad media", "Vitesse moyenne", "Velocità media", "Prędkość średnia")) {
+            assertNull(label, screenReport(listOf(label, "1.2 km")))
+            assertFalse(isEnforcementReport("$label 54 km/h"))
+        }
+    }
+
+    @Test
+    fun `Waze is understood in the languages around`() {
+        for (patrol in listOf("Policie po 300 m", "Skrytá hlídka po 300 m", "Hliadka o 300 m", "Kontrolle in 300 m", "Police (hidden) in 300 m", "Politi om 300 m", "Poliisi 300 m", "Poliție în 300 m", "Αστυνομία σε 300 m")) {
+            assertEquals(patrol, screenReport(listOf(patrol)))
+            assertEquals(patrol, CameraKind.PATROL, reportedKind(patrol))
+        }
+        assertEquals(CameraKind.SECTION, reportedKind("Úsekové měření po 300 m"))
+        assertEquals(CameraKind.REPORTED, reportedKind("Pevný radar po 300 m"))
+        assertEquals(CameraKind.REPORTED, lastingCamera("Geschwindigkeitsblitzer in 300 m"))
+    }
+
+    @Test
     fun `every report is told once`() {
         val filter = ReportFilter()
         assertTrue(filter.isNew("Waze", "Policie, 1,2 km", 0))
@@ -85,7 +104,7 @@ class AppReportTest {
         assertEquals(CameraKind.REPORTED, lastingCamera("Speed camera ahead, 300 m"))
         assertEquals(CameraKind.SECTION, lastingCamera("Úsekové měření, 300 m"))
         assertEquals(CameraKind.SECTION, lastingCamera("Average speed camera, 300 m"))
-        for (passing in listOf("Policie, 300 m", "Mobilní radar, 300 m", "Speed trap, 300 m", "Měření rychlosti, 300 m", "Hlídka s radarem, 300 m")) assertEquals(passing, null, lastingCamera(passing))
+        for (passing in listOf("Policie, 300 m", "Mobilní radar, 300 m", "Speed trap, 300 m", "Měření rychlosti, 300 m", "Hlídka s radarem, 300 m", "Radar móvil 500 m", "Radar móvel 500 m", "Мобильная камера скорости 300 м")) assertEquals(passing, null, lastingCamera(passing))
         assertTrue(isEnforcementReport("Úsekové měření, 300 m"))
     }
 }

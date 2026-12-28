@@ -1,5 +1,6 @@
 package com.ambry.radarwatch.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -11,13 +12,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.graphics.Canvas as ImageCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import com.ambry.radarwatch.core.AlertType
 import com.ambry.radarwatch.core.CameraKind
 
 private val Ink = Color(0xFF14181B)
@@ -28,6 +36,85 @@ private val Lights = listOf(Color(0xFFE5383B), Color(0xFFF2B632), Color(0xFF3FBF
 @Composable
 internal fun KindIcon(kind: CameraKind, size: Dp, modifier: Modifier = Modifier) =
     Canvas(modifier.size(size)) { drawKind(kind, center, this.size.minDimension / 2) }
+
+/** The picture of anything the app warns about. */
+@Composable
+internal fun AlertIcon(type: AlertType, size: Dp, modifier: Modifier = Modifier) =
+    Canvas(modifier.size(size)) { drawAlert(type, center, this.size.minDimension / 2) }
+
+/** The same picture for a notification. */
+fun alertPicture(type: AlertType): Bitmap {
+    val side = 144
+    val image = ImageBitmap(side, side)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ImageCanvas(image), Size(side.toFloat(), side.toFloat())) {
+        drawAlert(type, center, side / 2f)
+    }
+    return image.asAndroidBitmap()
+}
+
+private fun DrawScope.drawAlert(type: AlertType, at: Offset, radius: Float) {
+    type.kind?.let { return drawKind(it, at, radius) }
+    val r = radius * 0.62f
+    fun line(color: Color, x1: Float, y1: Float, x2: Float, y2: Float, width: Float = 0.2f) =
+        drawLine(color, at + Offset(x1 * r, y1 * r), at + Offset(x2 * r, y2 * r), width * r, StrokeCap.Round)
+    when (type) {
+        // An antenna that sends to both sides.
+        AlertType.RADIO -> {
+            disc(at, radius, Ink)
+            line(WorkAmber, 0f, -0.25f, 0f, 0.95f)
+            drawCircle(WorkAmber, 0.22f * r, at + Offset(0f, -0.3f * r))
+            for (wave in listOf(0.55f, 0.95f)) for (start in listOf(-45f, 135f)) drawArc(
+                WorkAmber, start, 90f, false, at + Offset(-wave * r, (-0.3f - wave) * r), Size(2 * wave * r, 2 * wave * r), style = Stroke(0.17f * r, cap = StrokeCap.Round),
+            )
+        }
+        // A board on two posts.
+        AlertType.SIGN -> {
+            disc(at, radius, Ink)
+            for (x in listOf(-0.5f, 0.5f)) line(SignWhite, x, 0.3f, x, 1f, 0.16f)
+            drawRoundRect(SignWhite, at + Offset(-r, -0.85f * r), Size(2 * r, 1.2f * r), CornerRadius(0.14f * r))
+            drawCameraBox(at + Offset(0f, -0.22f * r), 0.46f * r, Ink, SignWhite)
+        }
+        // A speedometer with its needle at the end.
+        AlertType.SPEEDING -> {
+            disc(at, radius, SignRed)
+            drawArc(SignWhite, 150f, 240f, false, at - Offset(0.9f * r, 0.8f * r), Size(1.8f * r, 1.8f * r), style = Stroke(0.22f * r, cap = StrokeCap.Round))
+            line(SignWhite, 0f, 0.1f, 0.5f, -0.28f)
+            drawCircle(SignWhite, 0.19f * r, at + Offset(0f, 0.1f * r))
+        }
+        // A pin crossed out.
+        AlertType.GPS -> {
+            disc(at, radius, Ink)
+            drawPath(
+                Path().apply {
+                    moveTo(at.x, at.y + r)
+                    lineTo(at.x - 0.55f * r, at.y - 0.05f * r)
+                    lineTo(at.x + 0.55f * r, at.y - 0.05f * r)
+                    close()
+                },
+                SignWhite,
+            )
+            drawCircle(SignWhite, 0.62f * r, at + Offset(0f, -0.3f * r))
+            drawCircle(Ink, 0.25f * r, at + Offset(0f, -0.3f * r))
+            line(SignRed, -0.9f, -0.9f, 0.9f, 0.9f, 0.24f)
+        }
+        // A video camera with an exclamation mark.
+        else -> {
+            disc(at, radius, WorkAmber)
+            drawRoundRect(Ink, at + Offset(-r, -0.6f * r), Size(1.35f * r, 1.2f * r), CornerRadius(0.18f * r))
+            drawPath(
+                Path().apply {
+                    moveTo(at.x + 0.45f * r, at.y)
+                    lineTo(at.x + r, at.y - 0.5f * r)
+                    lineTo(at.x + r, at.y + 0.5f * r)
+                    close()
+                },
+                Ink,
+            )
+            line(WorkAmber, -0.33f, -0.32f, -0.33f, 0.06f)
+            drawCircle(WorkAmber, 0.12f * r, at + Offset(-0.33f * r, 0.34f * r))
+        }
+    }
+}
 
 /** Only the drawing in one colour, for buttons. */
 @Composable
@@ -67,7 +154,16 @@ internal fun DrawScope.drawKind(kind: CameraKind, at: Offset, radius: Float) = w
         drawTriangle(at, radius)
         drawTrouble(kind, at + Offset(0f, radius * 0.24f), radius * 0.4f)
     }
-    CameraKind.SPOT, CameraKind.VARIABLE -> {
+    // The lit board above a motorway, with a red ring of lamps.
+    CameraKind.VARIABLE -> {
+        disc(at, radius, Ink)
+        for (step in 0 until 12) {
+            val angle = step * Math.PI / 6
+            drawCircle(SignRed, radius * 0.1f, at + Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat()) * (radius * 0.72f))
+        }
+        drawCameraBox(at, radius * 0.44f, WorkAmber, Ink)
+    }
+    CameraKind.SPOT -> {
         drawCircle(SignWhite, radius, at)
         drawCircle(SignRed, radius * 0.88f, at, style = Stroke(radius * 0.2f))
         drawCameraBox(at, radius * 0.56f, Ink, SignWhite)

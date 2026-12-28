@@ -11,8 +11,8 @@ android {
         applicationId = "com.ambry.radarwatch"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.7.2"
+        versionCode = 13
+        versionName = "1.7.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }

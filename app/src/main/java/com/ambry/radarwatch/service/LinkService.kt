@@ -29,6 +29,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.core.AlertEngine
+import com.ambry.radarwatch.core.AlertLevel
+import com.ambry.radarwatch.core.AlertType
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.GroupCode
@@ -445,9 +447,14 @@ class LinkService : Service() {
             "minutes" -> settings.dashcamMinutes = DashcamBufferPolicy.sanitizeBufferMinutes(command.getInt(VALUE))
             "volume" -> settings.volume = command.getInt(VALUE).takeIf { it in Options.VOLUMES } ?: 100
             "quiet" -> settings.quietAtLimit = on
-            "signals" -> settings.warnSignals = on
-            "zones" -> settings.warnZones = on
-            "traffic" -> settings.warnTraffic = on
+            "alert" -> {
+                val (type, level) = command.getString(VALUE).split(':', limit = 2)
+                settings.setLevel(AlertType.valueOf(type), AlertLevel.valueOf(level))
+            }
+            // From a phone with 1.7.2 or older.
+            "signals" -> allow(on, AlertType.SIGNAL)
+            "zones" -> allow(on, AlertType.ZONE)
+            "traffic" -> allow(on, *AlertType.entries.filter { it.kind?.isTraffic == true }.toTypedArray())
             "radio" -> settings.radio = on
             "monitor" -> settings.monitor = on
             "signs" -> if (!on || allowed(Manifest.permission.CAMERA)) settings.signs = on
@@ -470,6 +477,10 @@ class LinkService : Service() {
         if (settings.watching && !WatchService.command(this, settings, action)) {
             reply = tr("Android nedovolil spustit hlídání z pozadí. Otevřete aplikaci v dash telefonu.", "Android refused to start watching from the background. Open the app in the dash phone.")
         }
+    }
+
+    private fun allow(on: Boolean, vararg types: AlertType) {
+        for (type in types) settings.setLevel(type, if (on) type.defaultLevel else AlertLevel.OFF)
     }
 
     private fun allowed(permission: String): Boolean {

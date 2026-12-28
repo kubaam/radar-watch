@@ -93,13 +93,13 @@ data class Options(
     val volume: Int = 100,
     /** Known cameras are only shown, without a sound, while the car keeps the limit. */
     val quietAtLimit: Boolean = false,
-    val warnSignals: Boolean = true,
-    val warnZones: Boolean = true,
-    /** Accidents, queues and other trouble reported by the group. */
-    val warnTraffic: Boolean = true,
+    /** Only what the user changed, see [level]. */
+    val levels: Map<AlertType, AlertLevel> = emptyMap(),
     /** See [GroupCode]; empty without a group. */
     val group: String = "",
 ) {
+    fun level(type: AlertType): AlertLevel = levels[type] ?: type.defaultLevel
+
     companion object {
         val VOLUMES = listOf(40, 70, 100)
     }

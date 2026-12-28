@@ -13,6 +13,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
+import com.ambry.radarwatch.data.Settings
 import java.util.concurrent.Executors
 
 /**
@@ -22,16 +24,27 @@ import java.util.concurrent.Executors
 class HiddenWaze(private val context: Context) {
     private class Screen(val display: VirtualDisplay, val pictures: ImageReader)
 
+    private val settings = Settings(context)
     private var screen: Screen? = null
     private var checkedAt = 0L
 
-    /** Called again and again during a drive, so that Waze comes back when it crashed or Android closed it. */
-    fun run(wanted: Boolean) {
+    /** Only for the shell. */
+    @Volatile private var driversOwn = false
+
+    /**
+     * Called again and again during a drive, so that Waze comes back when it crashed or Android closed it. [soon] says that
+     * the car is about to set off: Radar Watch covers the Waze of the driver then, and it has to be noticed before.
+     */
+    fun run(wanted: Boolean, soon: Boolean = false) {
         val open = screen
         when {
+            !wanted && open == null -> shell.execute {
+                unmute() // The app may have died during a drive.
+                driversOwn = soon && (driversOwn || isInFront())
+            }
             !wanted -> close()
             open == null -> open()
-            SystemClock.elapsedRealtime() - checkedAt > CHECK_MS -> launch(open.display.display.displayId, onlyIfGone = true)
+            SystemClock.elapsedRealtime() - checkedAt > CHECK_MS -> launch(open.display.display.displayId)
         }
     }
 
@@ -56,20 +69,24 @@ class HiddenWaze(private val context: Context) {
         }
         screen = Screen(display, pictures)
         displayId = display.display.displayId
-        launch(display.display.displayId, onlyIfGone = false)
+        launch(display.display.displayId)
     }
 
     private fun component() = context.packageManager.getLaunchIntentForPackage(PACKAGE)?.component
 
-    private fun launch(id: Int, onlyIfGone: Boolean) {
+    private fun launch(id: Int) {
         val waze = component() ?: return
         checkedAt = SystemClock.elapsedRealtime()
         val keyguard = context.getSystemService(KeyguardManager::class.java)
         val unlock = keyguard.isKeyguardLocked && !keyguard.isKeyguardSecure
         shell.execute {
-            if (onlyIfGone && RootOps.isOpen(PACKAGE)) return@execute
+            if (RootOps.isOpen(PACKAGE, id)) return@execute
+            // The driver navigates with it, so it stays on the screen and keeps its voice. It is read there as well.
+            driversOwn = driversOwn || isInFront()
+            if (driversOwn && RootOps.isOpen(PACKAGE, Display.DEFAULT_DISPLAY)) return@execute unmute()
             Log.i(TAG, "Opening Waze on display $id")
             // Its warnings are announced by this app, two voices at once would only disturb.
+            settings.wazeMuted = true
             if (!RootOps.setMuted(PACKAGE, true)) Log.w(TAG, "Waze could not be muted")
             if (!RootOps.openOnDisplay(waze, id, unlock)) Log.w(TAG, "Waze did not open on display $id")
         }
@@ -80,12 +97,19 @@ class HiddenWaze(private val context: Context) {
         screen = null
         displayId = null
         shell.execute {
-            // First, or Android would move it to the driver's screen.
-            RootOps.stopApp(PACKAGE)
-            RootOps.setMuted(PACKAGE, false) // Opened by hand, it speaks again.
+            // First, or Android would move it to the driver's screen. One that the driver has opened there goes on.
+            if (!RootOps.isOpen(PACKAGE, Display.DEFAULT_DISPLAY)) RootOps.stopApp(PACKAGE)
+            unmute()
+            driversOwn = false
             old.display.release()
             old.pictures.close()
         }
+    }
+
+    private fun isInFront() = RootOps.isOpen(PACKAGE, Display.DEFAULT_DISPLAY, visible = true)
+
+    private fun unmute() {
+        if (settings.wazeMuted && RootOps.setMuted(PACKAGE, false)) settings.wazeMuted = false
     }
 
     companion object {
@@ -118,5 +142,8 @@ class HiddenWaze(private val context: Context) {
 
         /** Accessibility services read other displays since Android 11. */
         fun possible(root: Boolean): Boolean = root && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+        /** Android 12L is the first that opens another app beside this one by itself. */
+        fun possibleBeside(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2
     }
 }

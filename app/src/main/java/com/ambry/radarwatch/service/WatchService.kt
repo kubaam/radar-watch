@@ -56,6 +56,11 @@ import com.ambry.radarwatch.core.IncidentDetector
 import com.ambry.radarwatch.core.LinkCode
 import com.ambry.radarwatch.core.Patrol
 import com.ambry.radarwatch.core.PatrolBoard
+import com.ambry.radarwatch.core.AlertLevel
+import com.ambry.radarwatch.core.AlertType
+import com.ambry.radarwatch.core.type
+import com.ambry.radarwatch.core.reportedKind
+import com.ambry.radarwatch.ui.alertPicture
 import com.ambry.radarwatch.core.ReportFilter
 import com.ambry.radarwatch.core.RoadLimits
 import com.ambry.radarwatch.core.ScreenMode
@@ -329,9 +334,8 @@ class WatchService : LifecycleService() {
         if (mode != Mode.DRIVING || !appReports.isNew(app, text, SystemClock.elapsedRealtime())) return
         event("$app: $text")
         if (!placeReport(text)) return // Known from another source, which warns about it.
-        if (isPolice(text)) announcer.say(Tone.PATROL, R.raw.v_patrol) else announcer.say(Tone.CAMERA, R.raw.v_reported)
-        val police = isPolice(text)
-        popUp(Banner(Banner.Slot.REPORT, text, app, if (police) CameraKind.PATROL else CameraKind.REPORTED), if (police) confirmPatrol() else null)
+        val kind = reportedKind(text)
+        warn(Banner(Banner.Slot.REPORT, text, app, kind), if (kind == CameraKind.PATROL) confirmPatrol() else null)
     }
 
     /**
@@ -341,7 +345,7 @@ class WatchService : LifecycleService() {
     private fun placeReport(text: String): Boolean {
         val meters = reportMeters(text)?.takeIf { it <= AlertEngine.AHEAD_METERS } ?: return true
         val fix = lastFix?.takeIf { SystemClock.elapsedRealtime() - lastFixAt <= REPORT_MAX_AGE_MS } ?: return true
-        val at = roadAhead.placeAhead(fix, meters) ?: return true
+        val (at, course) = roadAhead.placeAhead(fix, meters) ?: return true
         val now = System.currentTimeMillis()
         val lasting = lastingCamera(text)
         val patrol = Patrol(if (isPolice(text)) CameraKind.PATROL else CameraKind.REPORTED, at.lat, at.lon, now)
@@ -355,9 +359,17 @@ class WatchService : LifecycleService() {
             if (known.kind == CameraKind.PATROL) patrols.add(patrol.copy(lat = known.lat, lon = known.lon), now) // It is still there.
             return false
         }
+        // In the middle of a section it is the end that lies ahead, and what the driver marked as "Not there" stays away.
+        if (lasting == CameraKind.SECTION && section.isInside) return false
+        if (lasting != null && db.hiddenNear(at.lat, at.lon, KNOWN_METERS)) return false
+        // Known, only not among the warnings: switched off, or measuring the other way.
+        val stored = lasting != null && loaded.any {
+            (it.kind == CameraKind.SECTION) == (lasting == CameraKind.SECTION) && it.kind != CameraKind.ZONE && distanceMeters(it.lat, it.lon, at.lat, at.lon) < KNOWN_METERS
+        }
+        if (stored) return true
         if (lasting != null) {
             // Stays only in this phone, like the driver's own reports. "Not there" removes it.
-            val camera = SpeedCamera(SOURCE_APP, now.toString(), lasting, at.lat, at.lon, travelDeg = fix.bearing?.roundToInt()?.mod(360))
+            val camera = SpeedCamera(SOURCE_APP, now.toString(), lasting, at.lat, at.lon, travelDeg = course.roundToInt().mod(360))
             db.addReport(camera)
             loadedAt = null
             engine.alreadyTold(fix, camera)
@@ -557,8 +569,7 @@ class WatchService : LifecycleService() {
         if (!gpsLostSaid && now - lastFixAt > GPS_LOST_MS) {
             gpsLostSaid = true
             event(tr("Ztracen signál GPS", "GPS signal lost"))
-            announcer.say(Tone.PROBLEM, R.raw.v_gps_lost)
-            popUp(Banner(Banner.Slot.GPS, tr("Ztracen signál GPS", "GPS signal lost"), tr("Dokud se nevrátí, radary nehlídám", "Not watching cameras until it is back")))
+            warn(Banner(Banner.Slot.GPS, tr("Ztracen signál GPS", "GPS signal lost"), tr("Dokud se nevrátí, radary nehlídám", "Not watching cameras until it is back")))
         }
         applyDetectors()
     }
@@ -573,7 +584,8 @@ class WatchService : LifecycleService() {
         val signsOn = driving && settings.signs && cameraTypeGranted && unlocked && !hot
         engine.warnMeters = settings.warnMeters
         joinGroup(if (mode == Mode.DRIVING) settings.group else "")
-        waze.run(driving && unlocked && !hot && settings.display.wazeBeside && HiddenWaze.possible(settings.root))
+        val wazeOn = driving && unlocked && settings.display.wazeBeside && ScreenReportReader.isOn(this) && HiddenWaze.possible(settings.root)
+        waze.run(wazeOn && riding && !hot, soon = wazeOn)
         val problem = when {
             !driving || !settings.dashcam -> null
             !cameraTypeGranted -> tr("Dashcam nenahrává, otevřete aplikaci a povolte kameru", "Dashcam is not recording, open the app and allow the camera")
@@ -585,8 +597,13 @@ class WatchService : LifecycleService() {
             dashcamProblem = problem
             if (problem != null) {
                 event(problem)
-                show(Banner(Banner.Slot.PROBLEM, problem))
-                notifyAlert(Banner.Slot.PROBLEM, problem, null, lasting = true)
+                val level = settings.level(AlertType.DASHCAM)
+                if (level != AlertLevel.OFF) {
+                    val banner = Banner(Banner.Slot.PROBLEM, problem)
+                    announcer.alert(banner.type, level)
+                    show(banner)
+                    notifyAlert(banner, null, lasting = true)
+                }
             } else {
                 getSystemService(NotificationManager::class.java).cancel(notificationId(Banner.Slot.PROBLEM))
             }
@@ -704,24 +721,22 @@ class WatchService : LifecycleService() {
             null -> Unit
             SectionEvent.Started -> {
                 event(tr("Začátek úsekového měření", "Average-speed section starts"))
-                announcer.say(Tone.SECTION, R.raw.v_section_start)
-                popUp(Banner(Banner.Slot.SECTION, tr("Začátek úsekového měření", "Average-speed section starts"), tr("Měří se celá cesta do konce úseku", "Speed is measured all the way to its end"), CameraKind.SECTION, section.limitKph))
+                warn(Banner(Banner.Slot.SECTION, tr("Začátek úsekového měření", "Average-speed section starts"), tr("Měří se celá cesta do konce úseku", "Speed is measured all the way to its end"), CameraKind.SECTION, section.limitKph), prompt = R.raw.v_section_start)
             }
             SectionEvent.Ended -> {
                 event(tr("Konec úseku", "Section ends"))
-                announcer.say(Tone.SECTION_END, R.raw.v_section_end)
-                popUp(Banner(Banner.Slot.SECTION, tr("Konec úseku", "Section ends"), kind = CameraKind.SECTION))
+                warn(Banner(Banner.Slot.SECTION, tr("Konec úseku", "Section ends"), kind = CameraKind.SECTION), tone = Tone.SECTION_END, prompt = R.raw.v_section_end)
             }
         }
         if (tooFast) {
-            announcer.say(Tone.SPEEDING, R.raw.v_slow_down)
-            popUp(Banner(Banner.Slot.SPEEDING, tr("Zpomalte", "Slow down"), tr("Jedete ${Units.speed(fix.speedKph)} ${Units.speed}", "You go ${Units.speed(fix.speedKph)} ${Units.speed}"), limitKph = roadLimit, urgent = true))
+            warn(Banner(Banner.Slot.SPEEDING, tr("Zpomalte", "Slow down"), tr("Jedete ${Units.speed(fix.speedKph)} ${Units.speed}", "You go ${Units.speed(fix.speedKph)} ${Units.speed}"), limitKph = roadLimit, urgent = true))
         }
     }
 
     private fun watchCameras(fix: Fix) {
         val known = loaded + patrols.cameras(System.currentTimeMillis())
-        val ahead = engine.ahead(fix, known.filter { (settings.warnSignals || it.kind != CameraKind.SIGNAL) && (settings.warnZones || it.kind != CameraKind.ZONE) && (settings.warnTraffic || !it.kind.isTraffic) }, roadAhead)
+        val unwanted = AlertType.entries.filter { settings.level(it) == AlertLevel.OFF }.mapNotNull { it.kind }
+        val ahead = engine.ahead(fix, known.filter { it.kind !in unwanted }, roadAhead)
         engine.onFix(fix, ahead, covered = section::covers)?.let { alert(it, ahead) }
         publish(ahead, hidePrompt.onFix(ahead, fix.timeMs))
     }
@@ -746,7 +761,7 @@ class WatchService : LifecycleService() {
         show(cameraBanner(camera.kind.label(), ahead.find { it.camera.id == camera.id } ?: CameraAhead(camera, alert.distance), lastFix?.speedKph ?: 0.0))
         if (settings.screen != ScreenMode.MANUAL) lightUp()
         val quiet = settings.quietAtLimit && camera.limitKph != null && !alert.speeding
-        if (!quiet) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding)
+        if (!quiet) announcer.camera(camera.kind, alert.distance, camera.limitKph, alert.speeding, settings.level(AlertType.of(camera.kind)))
         if (MainActivity.visible) return // The notification would cover the sign that says the same.
         val hide = PendingIntent.getService(
             this, 3, intent(this, ACTION_HIDE).putExtra(EXTRA_CAMERA, camera.id),
@@ -765,7 +780,7 @@ class WatchService : LifecycleService() {
         val note = alertNote(shown.camera.kind.label(), shown.camera, meters, shown.startMeters, lastFix?.speedKph ?: 0.0)
         if (note == shown.note) return
         shown.note = note
-        val builder = alertBuilder(note.title).setContentText(note.text).setProgress(100, note.progress, false).setOnlyAlertOnce(true).addAction(shown.hide)
+        val builder = alertBuilder(note.title, AlertType.of(shown.camera.kind)).setContentText(note.text).setProgress(100, note.progress, false).setOnlyAlertOnce(true).addAction(shown.hide)
         if (note.tooFast) builder.setColor(TOO_FAST_COLOR).setColorized(true)
         getSystemService(NotificationManager::class.java).notify(ID_ALERT, builder.build())
     }
@@ -799,11 +814,21 @@ class WatchService : LifecycleService() {
         WatchState.flow.update { state -> state.copy(banners = state.banners.filter { it.slot != slot }) }
     }
 
+    /** Tells the driver as loudly as they chose for this kind of news. */
+    private fun warn(
+        banner: Banner, action: NotificationCompat.Action? = null, tone: Tone = banner.type.tone, prompt: Int? = announcer.voice(banner.type),
+    ) {
+        val level = settings.level(banner.type)
+        if (level == AlertLevel.OFF) return
+        announcer.alert(banner.type, level, tone, prompt)
+        popUp(banner, action)
+    }
+
     /** A warning that must be seen: a card in the app, which comes to the front, and a notification until it does. */
     private fun popUp(banner: Banner, action: NotificationCompat.Action? = null) {
         show(banner)
         if (settings.screen != ScreenMode.MANUAL) lightUp()
-        if (!MainActivity.visible) notifyAlert(banner.slot, listOf(banner.title, banner.text).filter { it.isNotEmpty() }.joinToString(". "), action)
+        if (!MainActivity.visible) notifyAlert(banner, action)
     }
 
     private fun confirmPatrol() = NotificationCompat.Action(0, tr("Je tu hlídka", "Patrol is here"), serviceAction(5, ACTION_PATROL))
@@ -830,12 +855,11 @@ class WatchService : LifecycleService() {
         val strength = rssi?.let { " $it dBm" }.orEmpty()
         event(tr("Vysílač $maker v dosahu ($id$strength)", "$maker transmitter in range ($id$strength)"))
         if (police) markPatrolHere()
-        announcer.say(if (police) Tone.PATROL else Tone.NOTICE, R.raw.v_radio)
         val text = when (news) {
             RadioNews.CLOSE -> tr("Technika $maker vysílá hned vedle", "$maker equipment is transmitting right here")
             RadioNews.FOUND -> tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range")
         }
-        popUp(Banner(Banner.Slot.RADIO, text, strength.trim(), if (police) CameraKind.PATROL else null), if (police) confirmPatrol() else null)
+        warn(Banner(Banner.Slot.RADIO, text, strength.trim(), if (police) CameraKind.PATROL else null), if (police) confirmPatrol() else null)
     }
 
     /** Only on the map of this phone. Telling the group stays up to the driver, who sees whose equipment it is. */
@@ -851,8 +875,7 @@ class WatchService : LifecycleService() {
         if (mode != Mode.DRIVING || now - lastSignAt < SIGN_COOLDOWN_MS) return
         lastSignAt = now
         event(tr("Kamera přečetla ceduli měření rychlosti", "The camera read a speed check sign"))
-        announcer.say(Tone.NOTICE, R.raw.v_sign)
-        popUp(Banner(Banner.Slot.SIGN, tr("Cedule měření rychlosti", "Speed check sign"), tr("Přečetla ji kamera telefonu", "Read by the camera of the phone"), CameraKind.ZONE))
+        warn(Banner(Banner.Slot.SIGN, tr("Cedule měření rychlosti", "Speed check sign"), tr("Přečetla ji kamera telefonu", "Read by the camera of the phone"), CameraKind.ZONE))
     }
 
     private fun freshFix(): Fix? {
@@ -1025,16 +1048,18 @@ class WatchService : LifecycleService() {
 
     private fun notificationId(slot: Banner.Slot) = ID_BANNER + slot.ordinal
 
-    private fun notifyAlert(slot: Banner.Slot, text: String, action: NotificationCompat.Action?, lasting: Boolean = false) {
-        val builder = alertBuilder(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+    private fun notifyAlert(banner: Banner, action: NotificationCompat.Action?, lasting: Boolean = false) {
+        val text = listOf(banner.title, banner.text).filter { it.isNotEmpty() }.joinToString(". ")
+        val builder = alertBuilder(text, banner.type).setStyle(NotificationCompat.BigTextStyle().bigText(text))
         if (lasting) builder.setTimeoutAfter(0)
         action?.let(builder::addAction)
-        getSystemService(NotificationManager::class.java).notify(notificationId(slot), builder.build())
+        getSystemService(NotificationManager::class.java).notify(notificationId(banner.slot), builder.build())
     }
 
-    private fun alertBuilder(title: String): NotificationCompat.Builder =
+    private fun alertBuilder(title: String, type: AlertType): NotificationCompat.Builder =
         NotificationCompat.Builder(this, CHANNEL_ALERT)
             .setSmallIcon(R.drawable.ic_radar)
+            .setLargeIcon(alertPicture(type))
             .setContentTitle(title)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)

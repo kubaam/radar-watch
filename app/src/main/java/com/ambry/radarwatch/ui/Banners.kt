@@ -15,13 +15,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ambry.radarwatch.core.Banner
 import com.ambry.radarwatch.core.Units
+import com.ambry.radarwatch.core.type
 
 /** What the phone is warning about right now; every card slides in and leaves by itself. */
 @Composable
@@ -93,8 +90,7 @@ private fun BannerCard(banner: Banner) {
 
 @Composable
 private fun BannerSign(banner: Banner, size: Dp) {
-    val kind = banner.kind
-    if (kind != null) KindIcon(kind, size) else Icon(Icons.Filled.Warning, null, Modifier.size(size * 0.85f), if (banner.urgent) SignWhite else WorkAmber)
+    AlertIcon(banner.type, size)
 }
 
 @Composable

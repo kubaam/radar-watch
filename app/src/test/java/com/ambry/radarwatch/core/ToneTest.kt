@@ -18,8 +18,17 @@ class ToneTest {
     }
 
     @Test
-    fun `a patrol never sounds like a camera`() {
-        assertEquals(Tone.PATROL, Tone.of(CameraKind.PATROL))
-        assertTrue(CameraKind.entries.filter { it != CameraKind.PATROL }.none { Tone.of(it) == Tone.PATROL })
+    fun `everything the app warns about sounds different`() {
+        val melodies = AlertType.entries.associateWith { it.tone.pcm(8_000).toList() }
+        assertEquals(AlertType.entries.size, melodies.values.toSet().size)
+        for (kind in CameraKind.entries) assertEquals(kind, AlertType.of(kind).kind)
+    }
+
+    @Test
+    fun `voice is offered only where it was recorded`() {
+        assertEquals(AlertLevel.VOICE, AlertType.PATROL.defaultLevel)
+        assertEquals("The voice says how far", AlertLevel.VOICE, AlertType.JAM.defaultLevel)
+        assertEquals(AlertLevel.BEEP, AlertType.DASHCAM.defaultLevel)
+        assertTrue(AlertLevel.VOICE !in AlertType.DASHCAM.levels)
     }
 }

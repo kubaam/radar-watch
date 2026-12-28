@@ -55,6 +55,7 @@ import com.ambry.radarwatch.data.CameraDb
 import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.core.OncePerDrive
 import com.ambry.radarwatch.service.Mode
+import com.ambry.radarwatch.service.Announcer
 import com.ambry.radarwatch.service.AppUpdater
 import com.ambry.radarwatch.service.HiddenWaze
 import com.ambry.radarwatch.service.LinkService
@@ -92,9 +93,7 @@ fun readOptions(context: Context, settings: Settings) = Options(
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED,
     volume = settings.volume,
     quietAtLimit = settings.quietAtLimit,
-    warnSignals = settings.warnSignals,
-    warnZones = settings.warnZones,
-    warnTraffic = settings.warnTraffic,
+    levels = settings.levels,
     group = settings.group,
     appReports = context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context),
 )
@@ -125,6 +124,8 @@ class MainActivity : ComponentActivity() {
     private val beaconPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { LinkService.restart(this) }
     private var pendingCameraTarget: CameraTarget? = null
     private val setOff = OncePerDrive()
+    private val sampler = lazy { Announcer(this, volume = { settings.volume }) { settings.sound } }
+    private val sample by sampler
 
     private val watchPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
@@ -205,10 +206,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         settings = Settings(this)
+        // The end of a drive must not be missed while the screen is dark.
+        lifecycleScope.launch { WatchState.flow.collect { if (it.mode != Mode.DRIVING) setOff.onState(false, 0.0) } }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 WatchState.flow.collect { state ->
-                    if (display.wazeBeside && !HiddenWaze.possible(settings.root) && setOff.onState(state.mode == Mode.DRIVING, state.fix?.speedMps ?: 0.0)) openWaze()
+                    if (display.wazeBeside && readsScreens && HiddenWaze.possibleBeside() && !HiddenWaze.possible(settings.root) && setOff.onState(state.mode == Mode.DRIVING, state.fix?.speedMps ?: 0.0)) openWaze()
                 }
             }
         }
@@ -306,9 +309,10 @@ class MainActivity : ComponentActivity() {
         setSound = { change { sound = it } },
         setVolume = { change { volume = it } },
         setQuietAtLimit = { change { quietAtLimit = it } },
-        setWarnSignals = { change { warnSignals = it } },
-        setWarnZones = { change { warnZones = it } },
-        setWarnTraffic = { change { warnTraffic = it } },
+        setLevel = { type, level ->
+            change { setLevel(type, level) }
+            sample.alert(type, level) // So that the driver knows the sound.
+        },
         reportTraffic = { WatchService.start(this, WatchService.trafficAction(it)) },
         setWarnMeters = { change { warnMeters = it } },
         setSpeedingMargin = { change { speedingMargin = it } },
@@ -345,9 +349,7 @@ class MainActivity : ComponentActivity() {
         setSound = { LinkService.send("sound", it.name) },
         setVolume = { LinkService.send("volume", it) },
         setQuietAtLimit = { LinkService.send("quiet", it) },
-        setWarnSignals = { LinkService.send("signals", it) },
-        setWarnZones = { LinkService.send("zones", it) },
-        setWarnTraffic = { LinkService.send("traffic", it) },
+        setLevel = { type, level -> LinkService.send("alert", "${type.name}:${level.name}") },
         reportTraffic = { LinkService.send("do", WatchService.trafficAction(it)) },
         setWarnMeters = { LinkService.send("warn", it) },
         setSpeedingMargin = { LinkService.send("speeding", it) },
@@ -455,6 +457,11 @@ class MainActivity : ComponentActivity() {
         if (isInMultiWindowMode || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
         val waze = packageManager.getLaunchIntentForPackage(HiddenWaze.PACKAGE) ?: return
         startActivity(waze.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+    }
+
+    override fun onDestroy() {
+        if (sampler.isInitialized()) sample.release()
+        super.onDestroy()
     }
 
     override fun onPause() {

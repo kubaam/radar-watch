@@ -66,6 +66,7 @@ internal fun SettingsScreen(
 ) {
     val first: @Composable () -> Unit = {
         WarningCard(options, actions)
+        AlertsCard(options, actions)
         LiveCard(options, display, state, sources, link, actions, phone)
         DisplayCard(options, display, actions, phone)
         LayoutCard(display, phone)
@@ -112,7 +113,7 @@ private fun WarningCard(options: Options, actions: Actions) = Card(tr("Varován�
         tr("Zvuk", "Sound"),
         when (options.sound) {
             SoundMode.VOICE -> tr("Český hlas a pípnutí, funguje i bez internetu", "English voice and a beep, works without internet")
-            SoundMode.BEEP -> tr("Radar pípne dvakrát, hlídka houká jako siréna, úsek stoupá, moc rychlá jízda pípá rychle a vysoko", "A camera beeps twice, a patrol sounds like a siren, a section goes up, speeding beeps fast and high")
+            SoundMode.BEEP -> tr("Každé varování má vlastní melodii, přehrajete si je níže", "Every warning has its own melody, play them below")
             SoundMode.SILENT -> tr("Varuje jen obrazovka a oznámení", "Only the screen and notifications warn")
         },
         listOf(SoundMode.VOICE to tr("Hlas", "Voice"), SoundMode.BEEP to tr("Jen pípání", "Beeps only"), SoundMode.SILENT to tr("Ticho", "Silent")),
@@ -141,9 +142,6 @@ private fun WarningCard(options: Options, actions: Actions) = Card(tr("Varován�
         SpeedingAlarm.MARGINS.map { it to if (it == 0) tr("Nikdy", "Never") else "+${Units.speed(it)} ${Units.speed}" },
         options.speedingMargin, actions.setSpeedingMargin,
     )
-    Option(tr("Kamery na semaforech", "Red-light cameras"), tr("Hlídají jízdu na červenou, některé i rychlost", "They watch for running a red light, some also for speed"), options.warnSignals, true, actions.setWarnSignals)
-    Option(tr("Měřené úseky", "Speed check zones"), tr("Místa, kde smí stát mobilní radar", "Places where a mobile radar may stand"), options.warnZones, true, actions.setWarnZones)
-    Option(tr("Doprava od skupiny", "Traffic from the group"), tr("Nehody, překážky, kolony, práce a uzavírky ve vašem směru", "Accidents, hazards, jams, works and closed roads in your direction"), options.warnTraffic, true, actions.setWarnTraffic)
 }
 
 @Composable
@@ -152,7 +150,7 @@ private fun LiveCard(options: Options, display: Display, state: WatchState, sour
         if (sources != null) {
             val where = if (link.controller) tr("Navigace běží v tomto telefonu, varuje dash telefon.", "The navigation runs in this phone, the dash phone warns.") else tr("Navigace musí běžet v tomto telefonu.", "The navigation must run in this phone.")
             Option(tr("Z obrazovky Waze a dalších navigací", "From the screen of Waze and other navigation"), tr("Přečte varování, když je navigace vidět. $where", "Reads warnings while the navigation is visible. $where"), sources.screen, true, phone.setScreenReports)
-            if (sources.screen) Option(tr("Hlášení z Waze", "Reports from Waze"), if (HiddenWaze.possible(options.root)) tr("Při jízdě běží Waze na pozadí, není vidět", "Waze runs in the background while driving, unseen") else tr("Při rozjezdu otevře Waze v druhé půlce obrazovky", "Opens Waze in the other half of the screen when you set off"), display.wazeBeside) { phone.setDisplay(display.copy(wazeBeside = it)) }
+            if (sources.screen && (HiddenWaze.possible(options.root) || HiddenWaze.possibleBeside())) Option(tr("Hlášení z Waze", "Reports from Waze"), if (HiddenWaze.possible(options.root)) tr("Při jízdě běží Waze na pozadí, není vidět", "Waze runs in the background while driving, unseen") else tr("Při rozjezdu otevře Waze v druhé půlce obrazovky", "Opens Waze in the other half of the screen when you set off"), display.wazeBeside) { phone.setDisplay(display.copy(wazeBeside = it)) }
             Option(tr("Z oznámení navigací", "From navigation notifications"), tr("Funguje i s navigací na pozadí, pokud oznámení o hlídce posílá.", "Works with the navigation in the background too, if it sends notifications about patrols."), sources.notifications, true, phone.setAppReports)
         }
         if (link.controller && state.hiddenCount == null) return@Card // The dash phone is not connected or too old for groups.

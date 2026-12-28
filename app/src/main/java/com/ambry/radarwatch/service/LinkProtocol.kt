@@ -1,14 +1,14 @@
 package com.ambry.radarwatch.service
 
+import com.ambry.radarwatch.core.AlertLevel
+import com.ambry.radarwatch.core.AlertType
 import com.ambry.radarwatch.core.Banner
 import com.ambry.radarwatch.core.CameraAhead
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Fix
 import com.ambry.radarwatch.core.Measured
 import com.ambry.radarwatch.core.Options
-import com.ambry.radarwatch.core.ScreenMode
 import com.ambry.radarwatch.core.Side
-import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.SpeedCamera
 import com.ambry.radarwatch.core.distanceMeters
 import org.json.JSONArray
@@ -80,11 +80,17 @@ private fun Options.encode() = JSONObject().apply {
     put("reports", appReports)
     put("volume", volume)
     put("quiet", quietAtLimit)
-    put("signals", warnSignals)
-    put("zones", warnZones)
-    put("traffic", warnTraffic)
+    put("levels", JSONObject().apply { for ((type, level) in levels) put(type.name, level.name) })
+    // For a linked phone with 1.7.2 or older.
+    put("signals", level(AlertType.SIGNAL) != AlertLevel.OFF)
+    put("zones", level(AlertType.ZONE) != AlertLevel.OFF)
+    put("traffic", level(AlertType.HAZARD) != AlertLevel.OFF)
     put("group", group)
 }
+
+private fun JSONObject.levels(): Map<AlertType, AlertLevel> = AlertType.entries.mapNotNull { type ->
+    type.levels.find { it.name == optString(type.name) }?.let { type to it }
+}.toMap()
 
 private fun Banner.encode() = JSONObject().apply {
     put("slot", slot.name)
@@ -174,9 +180,7 @@ fun decodeSnapshot(line: String): Snapshot {
             appReports = it.optBoolean("reports", default.appReports),
             volume = it.optInt("volume", default.volume),
             quietAtLimit = it.optBoolean("quiet", default.quietAtLimit),
-            warnSignals = it.optBoolean("signals", default.warnSignals),
-            warnZones = it.optBoolean("zones", default.warnZones),
-            warnTraffic = it.optBoolean("traffic", default.warnTraffic),
+            levels = it.optJSONObject("levels")?.levels().orEmpty(),
             group = it.optString("group", default.group),
         )
     }

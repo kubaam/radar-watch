@@ -62,7 +62,7 @@ class ScreenReportReader : AccessibilityService() {
 
     /**
      * The hidden display of Waze when an offer or a question lies over its map: warnings do not show then, and the driver
-     * cannot answer what is not seen. The map itself always fills the display, dialogs do not.
+     * cannot answer what is not seen. The map fills the display and its window has a name, a dialog lacks one or the other.
      */
     private fun coveredDisplay(): Int? {
         val id = HiddenWaze.displayId ?: return null
@@ -70,7 +70,7 @@ class ScreenReportReader : AccessibilityService() {
         val windows = windowsOnAllDisplays[id].orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
         val covered = windows.isNotEmpty() && windows.none { window ->
             val bounds = Rect().also(window::getBoundsInScreen)
-            bounds.width() >= HiddenWaze.WIDTH && bounds.height() >= HiddenWaze.HEIGHT
+            !window.title.isNullOrEmpty() && bounds.width() >= HiddenWaze.WIDTH && bounds.height() >= HiddenWaze.HEIGHT
         }
         return id.takeIf { covered }
     }

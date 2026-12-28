@@ -79,7 +79,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ambry.radarwatch.core.AlertEngine
-import com.ambry.radarwatch.core.CameraAhead
+import com.ambry.radarwatch.core.AlertLevel
+import com.ambry.radarwatch.core.AlertType
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.DashcamBufferPolicy
@@ -136,9 +137,7 @@ class Actions(
     val setSound: (SoundMode) -> Unit,
     val setVolume: (Int) -> Unit,
     val setQuietAtLimit: (Boolean) -> Unit,
-    val setWarnSignals: (Boolean) -> Unit,
-    val setWarnZones: (Boolean) -> Unit,
-    val setWarnTraffic: (Boolean) -> Unit,
+    val setLevel: (AlertType, AlertLevel) -> Unit,
     val setWarnMeters: (Int) -> Unit,
     val setSpeedingMargin: (Int) -> Unit,
     val setScreen: (ScreenMode) -> Unit,

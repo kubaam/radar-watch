@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.ambry.radarwatch.core.Backup
 import com.ambry.radarwatch.core.CameraKind
+import com.ambry.radarwatch.core.distanceMeters
 import com.ambry.radarwatch.core.GeoBox
 import com.ambry.radarwatch.core.GeoPoint
 import com.ambry.radarwatch.core.METERS_PER_DEGREE
@@ -105,13 +106,19 @@ class CameraDb internal constructor(context: Context, name: String = "cameras.db
         db.insertWithOnConflict("hidden", null, ContentValues().apply { put("id", id) }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
-    fun near(lat: Double, lon: Double, radiusMeters: Double): List<SpeedCamera> {
+    fun near(lat: Double, lon: Double, radiusMeters: Double): List<SpeedCamera> = around(lat, lon, radiusMeters, "NOT IN")
+
+    /** Whether the driver marked a camera here as "Not there". */
+    fun hiddenNear(lat: Double, lon: Double, radiusMeters: Double): Boolean =
+        around(lat, lon, radiusMeters, "IN").any { distanceMeters(lat, lon, it.lat, it.lon) < radiusMeters }
+
+    private fun around(lat: Double, lon: Double, radiusMeters: Double, hidden: String): List<SpeedCamera> {
         val dLat = radiusMeters / METERS_PER_DEGREE
         val dLon = dLat / cos(lat * PI / 180).coerceAtLeast(0.01)
         return select(
             """lat BETWEEN CAST(? AS REAL) AND CAST(? AS REAL)
                  AND lon BETWEEN CAST(? AS REAL) AND CAST(? AS REAL)
-                 AND source || ':' || ref NOT IN (SELECT id FROM hidden)""",
+                 AND source || ':' || ref $hidden (SELECT id FROM hidden)""",
             arrayOf("${lat - dLat}", "${lat + dLat}", "${lon - dLon}", "${lon + dLon}"),
         )
     }

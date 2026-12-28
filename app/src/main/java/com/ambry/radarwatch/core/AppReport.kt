@@ -23,19 +23,31 @@ val REPORTING_APPS = mapOf(
     "com.mmi.maps" to "Mappls",
 )
 
-// Czech, Slovak, English, German, Polish, French, Spanish, Portuguese, Italian, Dutch, Hungarian, Turkish, Russian, Ukrainian and Korean.
-private const val POLICE = "polici[eiíaąję]*|policejní|policajn\\p{L}*|hlídk[ayu]|police|polizei|polizia|carabinieri|policj\\p{L}*|policía|polícia|" +
-    "politie|rendőr\\p{L}*|polis|jandarma|gendarm\\p{L}*|полици\\p{L}*|поліці\\p{L}*|дпс|경찰"
+// The words of Waze and other navigation in the languages of Europe, in Turkish and in Korean.
+private const val POLICE = "polici[eiíaąję]*|policejní|policajn\\p{L}*|policijsk\\p{L}*|policij\\p{L}*|policeja|hlídk[ayu]|hliadk[ay]|police|" +
+    "polizei|kontrolle|polizia|poliziaren|carabinieri|policj\\p{L}*|policía|polícia|poliți[ae]|politie|mobiele controle|politi|politikamera|poliskamera|ukryta|" +
+    "poliisi\\p{L}*|politsei|polisie|garda[íi]?|rendőr\\p{L}*|polis|jandarma|gendarm\\p{L}*|αστυνομία\\p{L}*|полици\\p{L}*|полице\\p{L}*|" +
+    "поліц[іе]\\p{L}*|паліцы\\p{L}*|дпс|경찰"
+private const val FIXED_NATIVE = "geschwindigkeitsblitzer|snelheidscamera|flitspaal|cámara de velocidad|fartkamera|fotoboks|nopeuskamera|" +
+    "kiiruskaamera|hitrostna kamera|kamera za (?:mjerenje brzine|brzinu)|cameră viteză|hız kamerası|sebességmérő kamera|" +
+    "κάμερα ελέγχου ταχύτητας|камера (?:за скорост|контролю швидкості)|контроль скорости|greičio matuoklis|abiadura kamera"
 private const val CAMERA = "radar(?:y|u|em|ů|s|e|es|en|ów)?|měření rychlosti|měří rychlost|meranie rýchlosti|speed (?:trap|camera|check)s?|mobile camera|" +
     "blitzer|geschwindigkeitskontrolle|fotoradar\\p{L}*|kontrola prędkości|contrôle de vitesse|autovelox|controle de velocidade|" +
-    "control de velocidad|flitser|snelheidscontrole|traffipax|камер\\p{L}* скорости|радар\\p{L}*|단속"
+    "control de velocidad|flitser|snelheidscontrole|traffipax|sebességmérés|mobil kamera|telecamera mobile|fotovogn|kilnojamas matuoklis|" +
+    "ραντάρ ταχύτητας|камер\\p{L}* скорости|мабільная камера|радар\\p{L}*|단속|$FIXED_NATIVE"
 
-private const val SECTION = "úsekové(?: měření)?|úsekový radar|average[- ]speed(?: camera| check| zone)?s?|section control|abschnittskontrolle|" +
-    "odcinkow\\p{L}* pomiar\\p{L}*(?: prędkości)?|radar tronçon|vitesse moyenne|velocidad media|radar de tramo|trajectcontrole|velocità media"
+// Never the average speed alone: that is a figure on the panel of a trip.
+private const val SECTION = "úsekové(?: měření)?|úsekový radar|average[- ]speed (?:camera|check|zone)s?|section control|abschnittskontrolle|" +
+    "odcinkow\\p{L}* pomiar\\p{L}*(?: prędkości)?|radar tronçon|radar de tramo|zona controlada per radar de tram|trajectcontrole|" +
+    "velocidad controlada|zone de contrôle|controllo velocità media|controlo de velocidade média|zone de viteză medie|zona pros(?:ečne|j\\.) brzine|" +
+    "meritev povprečne hitrosti|medelhastighetszon|zone med gennemsnitshastighed|gjennomsnittsmåling|keskinopeusvalvonta-alue|" +
+    "keskmise kiiruse ala|vidējā ātruma zona|átlagsebesség mérés|ortalama hız bölgesi|ζώνη ελέγχου μέσης ταχύτητας|" +
+    "участък със средна скорост|вимірювання середньої швидкості"
 
 /** Only what stands there for good: a "speed check" or a mobile radar is gone tomorrow. */
-private const val FIXED = "radar(?:y|u|em|ů|s|e|es|en|ów)?|speed cameras?|fotoradar\\p{L}*|autovelox|камер\\p{L}* скорости"
-private const val PASSING = "mobil\\p{L}*|mobile|przenośn\\p{L}*|dočasn\\p{L}*|temporary|pohyblivý"
+private const val FIXED = "radar(?:y|u|em|ů|s|e|es|en|ów)?|speed cameras?|fotoradar\\p{L}*|autovelox|камер\\p{L}* скорости|$FIXED_NATIVE"
+private const val PASSING = "mobil\\p{L}*|m[óo]v(?:il|el|eis|iles)|przenośn\\p{L}*|ruchom\\p{L}*|dočasn\\p{L}*|temporary|pohyblivý|" +
+    "мобильн\\p{L}*|мобільн\\p{L}*|передвижн\\p{L}*"
 
 private val POLICE_WORD = word(POLICE)
 private val SECTION_WORD = word(SECTION)
@@ -58,6 +70,13 @@ fun isEnforcementReport(text: String): Boolean = ENFORCEMENT.containsMatchIn(tex
 
 /** Navigation apps report cameras as well as patrols, and the two sound different. */
 fun isPolice(text: String): Boolean = POLICE_WORD.containsMatchIn(text)
+
+/** What a report is about, for its picture and sound. */
+fun reportedKind(text: String): CameraKind = when {
+    isPolice(text) -> CameraKind.PATROL
+    SECTION_WORD.containsMatchIn(text) -> CameraKind.SECTION
+    else -> CameraKind.REPORTED
+}
 
 /** What to remember for the next rides from a report, null when it may be gone by then. */
 fun lastingCamera(text: String): CameraKind? = when {

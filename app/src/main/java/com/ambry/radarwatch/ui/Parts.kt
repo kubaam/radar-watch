@@ -157,14 +157,15 @@ internal fun <T> Choice(title: String, detail: String, values: List<Pair<T, Stri
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         Labeled(title, detail)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((value, label) in values) FilterChip(
-                selected = value == selected,
-                onClick = { onSelect(value) },
-                label = { Text(label) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = SignBlue, selectedLabelColor = SignWhite, labelColor = SignWhite,
-                ),
-            )
+            for ((value, label) in values) Chip(label, value == selected) { onSelect(value) }
         }
     }
 }
+
+@Composable
+internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit) = FilterChip(
+    selected = selected,
+    onClick = onClick,
+    label = { Text(label) },
+    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SignBlue, selectedLabelColor = SignWhite, labelColor = SignWhite),
+)

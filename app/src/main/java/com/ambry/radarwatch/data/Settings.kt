@@ -3,6 +3,8 @@ package com.ambry.radarwatch.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.ambry.radarwatch.core.AlertEngine
+import com.ambry.radarwatch.core.AlertLevel
+import com.ambry.radarwatch.core.AlertType
 import com.ambry.radarwatch.core.DashcamBufferPolicy
 import com.ambry.radarwatch.core.Display
 import com.ambry.radarwatch.core.Language
@@ -61,9 +63,32 @@ class Settings(context: Context) {
     /** One of [Options.VOLUMES]. */
     var volume by number(100)
     var quietAtLimit by flag(false)
-    var warnSignals by flag(true)
-    var warnZones by flag(true)
-    var warnTraffic by flag(true)
+    /** Set while Waze has its sound taken, so that it gets it back even when this app dies meanwhile. */
+    var wazeMuted by flag(false)
+
+    /** Versions up to 1.7.2 could only switch these three off. */
+    private val warnSignals by flag(true)
+    private val warnZones by flag(true)
+    private val warnTraffic by flag(true)
+
+    /** Only what the user changed. */
+    val levels: Map<AlertType, AlertLevel>
+        get() = AlertType.entries.mapNotNull { type -> chosenLevel(type)?.let { type to it } }.toMap()
+
+    fun level(type: AlertType): AlertLevel = chosenLevel(type) ?: type.defaultLevel
+
+    fun setLevel(type: AlertType, level: AlertLevel) = prefs.edit().putString("alert_${type.name}", level.name).apply()
+
+    private fun chosenLevel(type: AlertType): AlertLevel? {
+        prefs.getString("alert_${type.name}", null)?.let { name -> return type.levels.find { it.name == name } }
+        val wanted = when {
+            type == AlertType.SIGNAL -> warnSignals
+            type == AlertType.ZONE -> warnZones
+            type.kind?.isTraffic == true -> warnTraffic
+            else -> true
+        }
+        return if (wanted) null else AlertLevel.OFF
+    }
 
     /** Code of the group that shares patrols, empty without one. */
     var group by text("")

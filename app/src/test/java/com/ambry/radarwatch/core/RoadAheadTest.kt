@@ -68,9 +68,9 @@ class RoadAheadTest {
 
     @Test
     fun `a report is placed along the road`() {
-        val place = roads.placeAhead(fix(100, 3, 5.0), 400.0)!!
+        val place = roads.placeAhead(fix(100, 3, 5.0), 400.0)!!.at
         assertEquals(0.0, distanceMeters(place.lat, place.lon, lat(500), lon(0)), 5.0)
-        val beyond = roads.placeAhead(fix(1_400, 0, 0.0), 400.0)!!
+        val beyond = roads.placeAhead(fix(1_400, 0, 0.0), 400.0)!!.at
         assertEquals(0.0, distanceMeters(beyond.lat, beyond.lon, lat(1_800), lon(0)), 8.0)
         assertNull(roads.placeAhead(fix(100, 0, 0.0).copy(bearing = null), 400.0))
     }

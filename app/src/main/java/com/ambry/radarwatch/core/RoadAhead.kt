@@ -137,18 +137,18 @@ class RoadAhead(private val file: RoadFile) {
      * The place [meters] ahead along the road, going straight on at junctions. Without a known road it lies in the
      * direction of travel.
      */
-    fun placeAhead(fix: Fix, meters: Double): GeoPoint? {
+    fun placeAhead(fix: Fix, meters: Double): RoadPoint? {
         val heading = fix.bearing ?: return null
         east = METERS * cos(fix.lat * PI / 180)
         val start = near(fix.lat, fix.lon, CAR_METERS).flatMap { segment -> listOf(true, false).map { segment to it } }
             .filter { (segment, forward) -> allowed(segment, forward) && angleBetween(course(segment, forward), heading) <= CAR_DEGREES }
             .minByOrNull { (segment, _) -> abs(offset(segment, fix.lat, fix.lon)) }
-        var (segment, forward) = start ?: return ahead(fix.lat, fix.lon, heading, meters)
+        var (segment, forward) = start ?: return RoadPoint(ahead(fix.lat, fix.lon, heading, meters), heading)
         var at = position(segment, fix.lat, fix.lon)
         var left = meters
         repeat(MAX_STEPS) {
             val room = if (forward) segment.length - at else at
-            if (left <= room) return along(segment, if (forward) at + left else at - left)
+            if (left <= room) return RoadPoint(along(segment, if (forward) at + left else at - left), course(segment, forward))
             val end = if (forward) segment.length else 0.0
             val course = course(segment, forward)
             val next = links(segment).filter { abs(it.at - end) < TOUCH_METERS }.flatMap { link -> listOf(true, false).map { link to it } }
@@ -157,7 +157,7 @@ class RoadAhead(private val file: RoadFile) {
             left -= room
             if (next == null || angleBetween(course, course(next.first.other, next.second)) > MAX_TURN_DEGREES) {
                 val edge = along(segment, end)
-                return ahead(edge.lat, edge.lon, course, left)
+                return RoadPoint(ahead(edge.lat, edge.lon, course, left), course)
             }
             segment = next.first.other
             forward = next.second
@@ -297,3 +297,6 @@ class RoadAhead(private val file: RoadFile) {
         fun allowance(straight: Double) = straight * 1.35 + 120
     }
 }
+
+/** A place on the road and the direction of travel there, in degrees. */
+data class RoadPoint(val at: GeoPoint, val course: Double)

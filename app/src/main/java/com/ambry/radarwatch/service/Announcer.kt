@@ -16,6 +16,8 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import com.ambry.radarwatch.R
+import com.ambry.radarwatch.core.AlertLevel
+import com.ambry.radarwatch.core.AlertType
 import com.ambry.radarwatch.core.CameraKind
 import com.ambry.radarwatch.core.SoundMode
 import com.ambry.radarwatch.core.Texts
@@ -36,27 +38,41 @@ class Announcer(
     private val thread = HandlerThread("announcer").apply { start() }
     private val handler = Handler(thread.looper)
 
-    fun camera(kind: CameraKind, distanceMeters: Double, limitKph: Int?, speeding: Boolean) {
-        val prompts = listOfNotNull(
-            when (kind) {
-                CameraKind.SPOT, CameraKind.VARIABLE -> R.raw.v_radar
-                CameraKind.SIGNAL -> R.raw.v_signal
-                CameraKind.SECTION -> R.raw.v_section
-                CameraKind.ZONE -> R.raw.v_zone
-                CameraKind.REPORTED -> R.raw.v_reported
-                CameraKind.PATROL -> R.raw.v_patrol
-                // The melody says what it is, the voice only how far.
-                CameraKind.ACCIDENT, CameraKind.HAZARD, CameraKind.JAM, CameraKind.WORKS, CameraKind.CLOSED -> null
-            },
-        ).toMutableList()
+    /** [tone] and [prompt] differ from the usual only for the end of something. */
+    fun alert(type: AlertType, level: AlertLevel, tone: Tone = type.tone, prompt: Int? = voice(type)) =
+        play(listOfNotNull(prompt), listOf(tone), level)
+
+    fun voice(type: AlertType): Int? = when (type) {
+        AlertType.RADIO -> R.raw.v_radio
+        AlertType.SIGN -> R.raw.v_sign
+        AlertType.SPEEDING -> R.raw.v_slow_down
+        AlertType.GPS -> R.raw.v_gps_lost
+        AlertType.DASHCAM -> null
+        else -> type.kind?.let(::voice)
+    }
+
+    private fun voice(kind: CameraKind): Int? = when (kind) {
+        CameraKind.SPOT, CameraKind.VARIABLE -> R.raw.v_radar
+        CameraKind.SIGNAL -> R.raw.v_signal
+        CameraKind.SECTION -> R.raw.v_section
+        CameraKind.ZONE -> R.raw.v_zone
+        CameraKind.REPORTED -> R.raw.v_reported
+        CameraKind.PATROL -> R.raw.v_patrol
+        // The melody says what it is.
+        CameraKind.ACCIDENT, CameraKind.HAZARD, CameraKind.JAM, CameraKind.WORKS, CameraKind.CLOSED -> null
+    }
+
+    fun camera(kind: CameraKind, distanceMeters: Double, limitKph: Int?, speeding: Boolean, level: AlertLevel) {
+        val prompts = listOfNotNull(voice(kind)).toMutableList()
+        val tone = AlertType.of(kind).tone
         LIMITS[limitKph?.let { Units.speed(it) }]?.let { prompts += it }
         if (speeding) prompts += R.raw.v_slow_down
         // The recorded distances are in metres.
         val distance = if (Units.imperial) null else DISTANCES.minBy { abs(it.first - distanceMeters) }.second
-        play(prompts, if (speeding) listOf(Tone.of(kind), Tone.SPEEDING) else listOf(Tone.of(kind)), distance)
+        play(prompts, if (speeding) listOf(tone, Tone.SPEEDING) else listOf(tone), level, distance)
     }
 
-    fun say(tone: Tone, vararg prompts: Int) = play(prompts.toList(), listOf(tone))
+    fun say(tone: Tone, vararg prompts: Int) = play(prompts.toList(), listOf(tone), AlertLevel.VOICE)
 
     fun release() {
         handler.removeCallbacksAndMessages(null)
@@ -71,9 +87,9 @@ class Announcer(
     }
 
     /** Prompts queue up, so [distance] is left out when it would no longer be true. */
-    private fun play(prompts: List<Int>, tones: List<Tone>, distance: Int? = null) {
-        val sound = mode()
-        if (sound == SoundMode.SILENT) return
+    private fun play(prompts: List<Int>, tones: List<Tone>, level: AlertLevel, distance: Int? = null) {
+        val sound = if (level == AlertLevel.BEEP && mode() == SoundMode.VOICE) SoundMode.BEEP else mode()
+        if (sound == SoundMode.SILENT || level == AlertLevel.CARD || level == AlertLevel.OFF) return
         val asked = SystemClock.elapsedRealtime()
         handler.post {
             val waited = SystemClock.elapsedRealtime() - asked

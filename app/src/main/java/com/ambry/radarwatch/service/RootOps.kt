@@ -3,6 +3,7 @@ package com.ambry.radarwatch.service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
 import com.ambry.radarwatch.R
 import com.ambry.radarwatch.ui.MainActivity
@@ -16,6 +17,8 @@ object RootOps {
     private const val SCRIPT = "/data/adb/service.d/radar-watch.sh"
     private const val MONITOR = "/data/adb/radar-watch/monitor.sh"
     private const val STATE_DIR = "/data/adb/radar-watch"
+    private const val ASK_TIMEOUT_MS = 30_000L
+    private const val ASK_PAUSE_MS = 20L
     private val SAFE_COMPONENT = Regex("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")
 
     /**
@@ -103,21 +106,24 @@ object RootOps {
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
         val start = "am start --display $display -f $flags -n '$name'"
         // An app that is slow to start may fall asleep before it is ready, the second start wakes it up.
-        return run((if (unlock) "wm dismiss-keyguard\n" else "") + "$start\nsleep 10\n$start")
+        return ask((if (unlock) "wm dismiss-keyguard\n" else "") + "$start\nsleep 10\n$start")
     }
 
-    fun pressBack(display: Int): Boolean = run("input -d $display keyevent 4")
+    fun pressBack(display: Int): Boolean = ask("input -d $display keyevent 4")
 
     /** Takes the sound from another app, and with it the right to turn down the driver's music. */
     fun setMuted(name: String, muted: Boolean): Boolean {
         val mode = if (muted) "ignore" else "default"
-        return run("appops set $name PLAY_AUDIO $mode && appops set $name TAKE_AUDIO_FOCUS $mode")
+        return ask("appops set $name PLAY_AUDIO $mode && appops set $name TAKE_AUDIO_FOCUS $mode")
     }
 
-    /** Whether the app has something on a display. A task that was killed stays in the list, only without an activity. */
-    fun isOpen(name: String): Boolean = run("am stack list | grep -q 'taskId=.* $name/.*topActivity='")
+    /** Whether the app has something on the [display]. A task that was killed stays in the list, only without an activity. */
+    fun isOpen(name: String, display: Int, visible: Boolean = false): Boolean = ask(
+        "am stack list | awk '/^RootTask|^Stack/ { d = \$0; sub(/.*displayId=/, \"\", d); sub(/ .*/, \"\", d) } " +
+            "/ $name\\/.*${if (visible) "visible=true.*" else ""}topActivity=/ { if (d == $display) found = 1 } END { exit !found }'",
+    )
 
-    fun stopApp(name: String): Boolean = run("am force-stop $name")
+    fun stopApp(name: String): Boolean = ask("am force-stop $name")
 
     fun switchLocationOn(): Boolean = run("cmd location set-location-enabled true")
 
@@ -133,7 +139,10 @@ object RootOps {
     fun openWifiScanner(): Process? = try {
         // The sweep takes a third of a second instead of four, on the channels that reach farthest. Never while the chip captures.
         val sweep = "[ \"\$(cat /sys/module/wlan/parameters/con_mode 2>/dev/null)\" = 4 ] || iw dev wlan0 scan freq 2412 2437 2462 flush | grep -E '^BSS|signal:|SSID:'"
-        ProcessBuilder("su", "-c", "while read -r kind; do if [ \"\$kind\" = full ]; then cmd wifi start-scan >/dev/null; else $sweep; fi; done 2>/dev/null").start()
+        ProcessBuilder("su", "-c", "iw dev wlan0 info >/dev/null 2>&1 && sweeps=1; n=0; while read -r kind; do n=\$((n+1)); " +
+            // Without a working iw every third request becomes an ordinary scan instead.
+            "if [ \"\$kind\" = full ] || { [ -z \"\$sweeps\" ] && [ \$((n%3)) = 0 ]; }; then cmd wifi start-scan >/dev/null; " +
+            "elif [ -n \"\$sweeps\" ]; then $sweep; fi; done 2>/dev/null").start()
     } catch (e: IOException) {
         Log.i(TAG, "No root: ${e.message}")
         null
@@ -148,6 +157,38 @@ object RootOps {
     } catch (e: IOException) {
         Log.i(TAG, "No root: ${e.message}")
         null
+    }
+
+    private class Shell(val process: Process) {
+        val answers = process.inputStream.bufferedReader()
+    }
+
+    private var shell: Shell? = null
+
+    /**
+     * Like [run], but in one shell that stays open, for what is asked every few seconds: root managers show a message
+     * for every new one. It ends together with the app.
+     */
+    @Synchronized
+    private fun ask(script: String): Boolean {
+        try {
+            val open = shell?.takeIf { it.process.isAlive } ?: Shell(ProcessBuilder("su").redirectErrorStream(true).start()).also { shell = it }
+            open.process.outputStream.run {
+                write("(\n$script\n) </dev/null >/dev/null 2>&1; echo \$?\n".toByteArray())
+                flush()
+            }
+            val deadline = SystemClock.elapsedRealtime() + ASK_TIMEOUT_MS
+            while (!open.answers.ready()) {
+                if (SystemClock.elapsedRealtime() > deadline || !open.process.isAlive) throw IOException("No answer")
+                Thread.sleep(ASK_PAUSE_MS)
+            }
+            return open.answers.readLine() == "0"
+        } catch (e: IOException) {
+            Log.i(TAG, "Root shell: ${e.message}")
+            shell?.process?.destroyForcibly()
+            shell = null
+            return false
+        }
     }
 
     private fun run(script: String, timeoutSeconds: Long = 30): Boolean {
