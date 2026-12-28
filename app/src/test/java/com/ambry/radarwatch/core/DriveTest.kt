@@ -194,6 +194,19 @@ class DriveTest {
     }
 
     @Test
+    fun `parking inside a section ends it, so that another one is announced`() {
+        val left = camera(500.0, ref = "left", kind = CameraKind.SECTION, endMeters = 4000.0)
+        val next = camera(2000.0, ref = "next", kind = CameraKind.SECTION, endMeters = 2500.0)
+        val tracker = SectionTracker()
+        drive(0.0, 1000.0, 50.0).forEach { tracker.onFix(it, listOf(left, next)) }
+        assertTrue(tracker.isInside)
+        tracker.reset()
+        assertEquals(null, tracker.limitKph)
+        val events = drive(1000.0, 3000.0, 50.0, startMs = 400_000).mapNotNull { tracker.onFix(it, listOf(left, next)) }
+        assertEquals(listOf(SectionEvent.Started, SectionEvent.Ended), events)
+    }
+
+    @Test
     fun `motorway speed still detects gantries`() {
         val cameras = listOf(camera(500.0, kind = CameraKind.SECTION, endMeters = 3500.0, limit = 130))
         assertEquals(2, sections(drive(0.0, 5000.0, 130.0), cameras).size)

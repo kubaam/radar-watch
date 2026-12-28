@@ -236,7 +236,8 @@ class LinkService : Service() {
     }
 
     private fun onConnection(connected: Boolean, controller: Boolean) {
-        LinkState.flow.update { it.copy(connected = connected) }
+        // The message would stay for as long as the phones are apart.
+        LinkState.flow.update { it.copy(connected = connected, message = null) }
         mainHandler.post {
             if (link == null) return@post // Destroyed meanwhile.
             getSystemService(NotificationManager::class.java).notify(ID_LINK, notification())
@@ -441,8 +442,14 @@ class LinkService : Service() {
         WatchState.flow.value = snapshot.state
     }
 
-    /** Answer to the last command, shown on the controlling phone. */
+    /** Answer to the last command, shown on the controlling phone for a while: it lies over the map and may soon not be true. */
     @Volatile private var reply: String? = null
+        set(value) {
+            field = value
+            mainHandler.removeCallbacks(forgetReply)
+            if (value != null) mainHandler.postDelayed(forgetReply, REPLY_MS)
+        }
+    private val forgetReply: Runnable = Runnable { reply = null }
 
     private fun obey(command: JSONObject) {
         if (command.getString(NAME) == "app") { // Comes by itself, so it must not erase the answer to a real command.
@@ -514,6 +521,7 @@ class LinkService : Service() {
         private const val UPDATE_CHECK_MS = 30 * 60_000L
         const val HEARTBEAT_MS = 5_000L
         private const val AWAKE_MS = 30_000L
+        private const val REPLY_MS = 20_000L
         private const val BEACON_CHECK_MS = 5_000L
         private const val GONE_AFTER_BEACON_MS = 3 * 60_000L
         private const val ANNOUNCE_AGAIN_MS = 2 * 60_000L

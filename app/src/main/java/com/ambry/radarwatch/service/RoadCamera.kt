@@ -44,6 +44,8 @@ data class DashcamState(
     val savedCount: Int = 0,
     val saving: Boolean = false,
     val previewUnsupported: Boolean = false,
+    /** The camera sends no pictures, so nothing is recorded although it should be. */
+    val stalled: Boolean = false,
 )
 
 data class CameraJobs(val signs: Boolean = false, val dashcam: Boolean = false, val audio: Boolean = false)
@@ -294,6 +296,11 @@ class RoadCamera(
     /** Runs on [ioExecutor]. */
     private fun export(minutes: Int) {
         val name = storage.exportClip(minutes)
+        if (storage.hasWaiting()) {
+            // The next configure() moves it to the gallery.
+            publishTries = 0
+            published = false
+        }
         storage.clearPending()
         storage.prune(bufferMinutes)
         onClipSaved(name)
@@ -310,7 +317,7 @@ class RoadCamera(
 
     private fun publish() {
         if (released) return
-        val state = DashcamState(encoder != null && !stalled, 0, savedCount, saving, previewUnsupported)
+        val state = DashcamState(encoder != null && !stalled, 0, savedCount, saving, previewUnsupported, stalled)
         ioExecutor.execute { onDashcamState(state.copy(bufferSeconds = storage.bufferedSeconds())) }
     }
 

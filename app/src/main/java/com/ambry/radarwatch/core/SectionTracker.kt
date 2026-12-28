@@ -124,6 +124,12 @@ class SectionTracker {
         return distanceMeters(last.lat, last.lon, camera.lat, camera.lon) < REARM_METERS
     }
 
+    /** The car has parked: the time until the next fix is not a tunnel. */
+    fun reset() {
+        close()
+        previous = null
+    }
+
     private fun start(camera: SpeedCamera) {
         open = camera
         travelled = 0.0

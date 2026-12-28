@@ -44,7 +44,7 @@ class Announcer(
 
     /** [tone] and [prompt] differ from the usual only for the end of something. */
     fun alert(type: AlertType, level: AlertLevel, tone: Tone = type.tone, prompt: Int? = voice(type), distanceMeters: Double? = null) =
-        play(listOfNotNull(prompt), listOf(tone), level, distanceMeters?.let(::spoken), aboutCamera = type.kind?.isTraffic == false)
+        play(listOfNotNull(prompt), listOf(tone), level, distanceMeters?.let(::spoken), mustBeHeard = type.mustBeHeard)
 
     fun voice(type: AlertType): Int? = when (type) {
         AlertType.RADIO -> R.raw.v_radio
@@ -66,7 +66,7 @@ class Announcer(
         CameraKind.ACCIDENT, CameraKind.HAZARD, CameraKind.JAM, CameraKind.WORKS, CameraKind.CLOSED -> null
     }
 
-    /** An [urgent] one goes before all that waits and cuts off whatever is not about a camera. */
+    /** An [urgent] one goes before all that waits and cuts off whatever is not [AlertType.mustBeHeard]. */
     fun camera(kind: CameraKind, distanceMeters: Double, limitKph: Int?, speeding: Boolean, level: AlertLevel, urgent: Boolean) {
         val prompts = listOfNotNull(voice(kind)).toMutableList()
         val tone = AlertType.of(kind).tone
@@ -95,7 +95,7 @@ class Announcer(
 
     /** Prompts queue up, so [distance] is left out when it would no longer be true. */
     private fun play(
-        prompts: List<Int>, tones: List<Tone>, level: AlertLevel, distance: Int? = null, aboutCamera: Boolean = false, urgent: Boolean = false,
+        prompts: List<Int>, tones: List<Tone>, level: AlertLevel, distance: Int? = null, mustBeHeard: Boolean = false, urgent: Boolean = false,
     ) {
         val sound = if (level == AlertLevel.BEEP && mode() == SoundMode.VOICE) SoundMode.BEEP else mode()
         if (sound == SoundMode.SILENT || level == AlertLevel.CARD || level == AlertLevel.OFF) return
@@ -121,7 +121,7 @@ class Announcer(
                 .setAudioAttributes(ATTRIBUTES).build()
             audio.requestAudioFocus(focus)
             try {
-                writeAndWait(pcm, if (bluetooth) BLUETOOTH_DELAY_MS else SPEAKER_DELAY_MS, givesWay = !aboutCamera)
+                writeAndWait(pcm, if (bluetooth) BLUETOOTH_DELAY_MS else SPEAKER_DELAY_MS, givesWay = !mustBeHeard)
             } finally {
                 audio.abandonAudioFocusRequest(focus)
             }

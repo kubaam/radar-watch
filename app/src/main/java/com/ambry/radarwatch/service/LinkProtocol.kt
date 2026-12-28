@@ -59,6 +59,7 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("buffer", state.dashcamBufferSeconds)
     put("saved", state.dashcamSavedCount)
     put("saving", state.dashcamSaving)
+    put("stalled", state.dashcamStalled)
     put("options", options.encode())
     put("events", JSONArray(events.map { (at, text) -> JSONObject().put("at", at).put("text", text) }))
     put("message", message)
@@ -151,7 +152,7 @@ fun decodeSnapshot(line: String): Snapshot {
         gpsOff = json.optBoolean("gpsOff"),
         signCameraOn = json.optBoolean("signCamera"),
         cameraCount = json.optInt("cameras"),
-        camerasCheckedMs = json.optLong("camerasChecked"),
+        camerasCheckedMs = if (json.has("camerasChecked")) json.getLong("camerasChecked") else null,
         hiddenCount = json.optionalInt("hidden"),
         nearby = (json.optJSONObject("nearby") ?: json.optJSONObject("trafficNearby"))?.camera(),
         groupOnline = json.optBoolean("groupOnline"),
@@ -164,6 +165,7 @@ fun decodeSnapshot(line: String): Snapshot {
         dashcamBufferSeconds = json.optInt("buffer"),
         dashcamSavedCount = json.optInt("saved"),
         dashcamSaving = json.optBoolean("saving"),
+        dashcamStalled = json.optBoolean("stalled"),
     )
     val default = Options()
     val options = json.getJSONObject("options").let {

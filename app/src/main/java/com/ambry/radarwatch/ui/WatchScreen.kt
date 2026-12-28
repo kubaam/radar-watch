@@ -117,6 +117,9 @@ data class LinkView(
     /** Set when the phones are linked over Wi-Fi. */
     val code: String? = null,
 ) {
+    /** A command to a phone out of range would be lost. */
+    val reachable: Boolean get() = !controller || connected
+
     /** Up to 1.4.1 the dash phone could save only the whole buffer. */
     val savesMinutes: Boolean get() = !controller || isNewer(version ?: "0", "1.4.1")
 
@@ -543,8 +546,7 @@ private fun DriveButtons(options: Options, state: WatchState, link: LinkView, ac
         delay(8_000)
         choosing = false
     }
-    // A command to a phone out of range would be lost.
-    val reachable = !link.controller || link.connected
+    val reachable = link.reachable
     if (!options.watching) {
         BigButton(tr("Zapnout hlídání", "Start watching"), SignBlue, size.fillMaxWidth(), reachable, onClick = actions.toggleWatching)
         return

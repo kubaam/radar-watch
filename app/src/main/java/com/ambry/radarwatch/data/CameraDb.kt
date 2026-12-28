@@ -151,9 +151,6 @@ class CameraDb internal constructor(context: Context, name: String = "cameras.db
             buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getLong(1)) }
         }
 
-    /** When a source last confirmed its cameras, 0 while there are only those from the installation. */
-    fun lastCheckMs(): Long = regionUpdates().values.maxOrNull() ?: 0
-
     fun log(timeMs: Long, text: String) {
         writableDatabase.insert(
             "event", null,

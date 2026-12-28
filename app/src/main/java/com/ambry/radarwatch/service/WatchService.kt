@@ -279,6 +279,7 @@ class WatchService : LifecycleService() {
                     // Nobody knows where the car is any more, so the screen must not keep saying what was ahead.
                     lastFix = null
                     publish()
+                    tellGpsLost()
                 }
             }
             worker.postDelayed(this, 1_000)
@@ -318,6 +319,7 @@ class WatchService : LifecycleService() {
                         dashcamSavedCount = ds.savedCount,
                         dashcamSaving = ds.saving,
                         dashcamPreviewUnsupported = ds.previewUnsupported,
+                        dashcamStalled = ds.stalled,
                     )
                 }
             },
@@ -577,6 +579,8 @@ class WatchService : LifecycleService() {
     private fun enterParked() {
         val sensor = motionSensor() ?: return // Without the sensor nothing could wake us, so keep GPS on.
         mode = Mode.PARKED
+        // A car that GPS has not seen standing may be in a long tunnel, where the section goes on.
+        if (standing()) section.reset()
         lastFix = null
         riding = false
         bluetoothChecked = false
@@ -614,12 +618,15 @@ class WatchService : LifecycleService() {
             enterParked()
             return
         }
-        if (!gpsLostSaid && now - lastFixAt > GPS_LOST_MS) {
-            gpsLostSaid = true
-            event(tr("Ztracen signál GPS", "GPS signal lost"))
-            warn(Banner(Banner.Slot.GPS, tr("Ztracen signál GPS", "GPS signal lost"), tr("Dokud se nevrátí, radary nehlídám", "Not watching cameras until it is back")))
-        }
         applyDetectors()
+    }
+
+    /** Only once the position cannot even be estimated, because until then the cameras are still being watched. */
+    private fun tellGpsLost() {
+        if (gpsLostSaid || !gpsEnabled()) return
+        gpsLostSaid = true
+        event(tr("Ztracen signál GPS", "GPS signal lost"))
+        warn(Banner(Banner.Slot.GPS, tr("Ztracen signál GPS", "GPS signal lost"), tr("Dokud se nevrátí, radary nehlídám", "Not watching cameras until it is back")))
     }
 
     /** Starts or stops the camera and radio detectors to match mode, settings and temperature. */
@@ -641,13 +648,16 @@ class WatchService : LifecycleService() {
         joinGroup(if (mode == Mode.DRIVING) settings.group else "")
         val wazeOn = driving && unlocked && settings.display.wazeBeside && ScreenReportReader.isOn(this) && HiddenWaze.possible(settings.root)
         waze.run(wazeOn && riding && !hot, soon = wazeOn)
-        val problem = when {
+        val blocked = when {
             !driving || !settings.dashcam -> null
             !cameraTypeGranted -> tr("Dashcam nenahrává, otevřete aplikaci a povolte kameru", "Dashcam is not recording, open the app and allow the camera")
             hot -> tr("Dashcam nenahrává, telefon se přehřívá", "Dashcam is not recording, the phone is overheating")
             !dashcamStorage.hasSpace() -> tr("Dashcam nenahrává, v telefonu dochází místo", "Dashcam is not recording, the phone is running out of storage")
             else -> null
         }
+        // The camera is being started again meanwhile, so this must not switch the dashcam off.
+        val stalled = driving && settings.dashcam && WatchState.flow.value.dashcamStalled
+        val problem = blocked ?: if (stalled) tr("Dashcam nenahrává, kamera neposílá obraz", "Dashcam is not recording, the camera sends no picture") else null
         if (problem != dashcamProblem) {
             dashcamProblem = problem
             if (problem != null) {
@@ -663,7 +673,7 @@ class WatchService : LifecycleService() {
                 getSystemService(NotificationManager::class.java).cancel(notificationId(Banner.Slot.PROBLEM))
             }
         }
-        val dashcamOn = driving && settings.dashcam && problem == null
+        val dashcamOn = driving && settings.dashcam && blocked == null
         val jobs = CameraJobs(signsOn, dashcamOn, audio = dashcamOn && settings.dashcamAudio && microphoneTypeGranted)
         val dashcamMinutes = settings.dashcamMinutes
         senseImpacts(dashcamOn)
@@ -1070,7 +1080,7 @@ class WatchService : LifecycleService() {
             withContext(Dispatchers.IO) {
                 val messages = updater.refresh(country, lastFix?.let { it.lat to it.lon }, force)
                 messages.forEach(::event)
-                val checkedMs = db.lastCheckMs()
+                val checkedMs = lastCheckMs()
                 WatchState.flow.update { it.copy(camerasCheckedMs = checkedMs) }
                 if (messages.isNotEmpty()) worker.post { loadedAt = null }
                 checkData(country)
@@ -1093,11 +1103,14 @@ class WatchService : LifecycleService() {
         }
     }
 
+    private fun lastCheckMs(): Long =
+        updater.lastCheckMs(settings.country.ifEmpty { CameraUpdater.HOME_COUNTRY }, lastFix?.let { it.lat to it.lon })
+
     private fun event(text: String) {
         Log.i(TAG, text)
         db.log(System.currentTimeMillis(), text)
         val count = db.count()
-        val checkedMs = db.lastCheckMs()
+        val checkedMs = lastCheckMs()
         val hidden = db.hiddenCount()
         WatchState.flow.update { it.copy(eventVersion = it.eventVersion + 1, cameraCount = count, camerasCheckedMs = checkedMs, hiddenCount = hidden) }
     }
@@ -1226,7 +1239,6 @@ class WatchService : LifecycleService() {
         private const val STANDING_MS = 5_000L
         private const val STANDING_FIX_MS = 3_000L
         private const val WAKELOCK_MS = 60_000L
-        private const val GPS_LOST_MS = 20_000L
         private const val UPDATE_CHECK_MS = 5 * 60_000L
         private const val LOAD_METERS = 30_000.0
         private const val RELOAD_METERS = 10_000.0

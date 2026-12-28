@@ -30,7 +30,7 @@ class LinkProtocolTest {
                 cameraCount = 1234, camerasCheckedMs = 1_700_000_000_000, hiddenCount = 3, nearby = near, groupOnline = true, updating = true, eventVersion = 7, legalWarning = "Pozor",
                 banners = listOf(Banner(Banner.Slot.CAMERA, "Radar za 300 m", "vlevo", CameraKind.SPOT, 50, 40, urgent = true), Banner(Banner.Slot.GPS, "Ztracen signál GPS")),
                 internet = "Bluetooth",
-                dashcamRecording = true, dashcamBufferSeconds = 60, dashcamSavedCount = 2, dashcamSaving = true,
+                dashcamRecording = true, dashcamBufferSeconds = 60, dashcamSavedCount = 2, dashcamSaving = true, dashcamStalled = true,
             ),
             Options(
                 watching = true, sound = SoundMode.BEEP, warnMeters = 700, speedingMargin = 10, screen = ScreenMode.DRIVE, radio = true, signs = true,
@@ -59,6 +59,8 @@ class LinkProtocolTest {
         assertEquals(null, old.version)
         assertEquals("tells that the phone cannot hide places on command", null, old.state.hiddenCount)
         assertEquals("", old.options.group)
+        assertEquals("not the same as never checked", null, old.state.camerasCheckedMs)
+        assertEquals(0L, decodeSnapshot(Snapshot(WatchState(camerasCheckedMs = 0), Options()).encode()).state.camerasCheckedMs)
 
         val sent = JSONObject(Snapshot(WatchState(), Options()).encode())
         val wanted = JSONObject(OLD)

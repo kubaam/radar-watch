@@ -24,8 +24,8 @@ data class WatchState(
     val gpsOff: Boolean = false,
     val signCameraOn: Boolean = false,
     val cameraCount: Int = 0,
-    /** When the cameras were last compared with their sources, 0 when never or not known. */
-    val camerasCheckedMs: Long = 0,
+    /** When the cameras were last compared with their sources, 0 when never. Null from a phone with version 1.7.3 or older. */
+    val camerasCheckedMs: Long? = null,
     /** Places the user has hidden. Null from a phone with version 1.3 or older, which cannot hide on command. */
     val hiddenCount: Int? = null,
     /** The camera that the driver can declare absent now, see [com.ambry.radarwatch.core.HidePrompt]. */
@@ -48,6 +48,8 @@ data class WatchState(
     val dashcamSaving: Boolean = false,
     /** The phone cannot show the live preview together with recording. */
     val dashcamPreviewUnsupported: Boolean = false,
+    /** The dashcam should record, but the camera sends no pictures. */
+    val dashcamStalled: Boolean = false,
 ) {
     companion object {
         /** Shared between the service and the UI, which live in the same process. */

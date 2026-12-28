@@ -88,7 +88,7 @@ internal fun SettingsScreen(
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Zpět na mapu", "Back to the map"), tint = SignWhite) }
             Text(tr("Nastavení", "Settings"), Modifier.weight(1f).semantics { heading() }, SignWhite, 24.sp, fontWeight = FontWeight.Bold)
-            if (options.watching) TextButton(actions.toggleWatching) { Text(tr("Vypnout hlídání", "Stop watching"), color = AlarmText) }
+            if (options.watching) TextButton(actions.toggleWatching, enabled = link.reachable) { Text(tr("Vypnout hlídání", "Stop watching"), color = if (link.reachable) AlarmText else Muted) }
         }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
@@ -258,6 +258,7 @@ private fun DashcamCard(options: Options, state: WatchState, link: LinkView, act
         when {
             state.dashcamSaving -> tr("Ukládám video do Filmy/RadarWatch…", "Saving the video to Movies/RadarWatch…")
             state.dashcamRecording -> tr("Nahrává, v bufferu je ${state.dashcamBufferSeconds} s", "Recording, ${state.dashcamBufferSeconds} s in the buffer")
+            state.dashcamStalled -> tr("Nenahrává, kamera neposílá obraz", "Not recording, the camera sends no picture")
             else -> tr("Za jízdy sama nahrává poslední minuty. Při nárazu nebo prudkém brzdění uloží poslední minutu.", "Keeps the last minutes of the ride and saves the last one after an impact or hard braking.")
         },
         options.dashcam, true, actions.setDashcam,
@@ -314,6 +315,7 @@ private fun DataCard(options: Options, state: WatchState, link: LinkView, action
             when {
                 state.updating -> tr("Stahuji nová data…", "Downloading new data…")
                 state.cameraCount == 0 -> tr("Načte se po zapnutí hlídání", "Loads when watching starts")
+                state.camerasCheckedMs == null -> tr("${state.cameraCount} míst", "${state.cameraCount} places")
                 state.camerasCheckedMs == 0L -> tr("${state.cameraCount} míst, novější se stáhnou s internetem", "${state.cameraCount} places, newer ones download once online")
                 else -> SimpleDateFormat(tr("d. M. HH:mm", "d MMM HH:mm"), Locale.ENGLISH).format(Date(state.camerasCheckedMs)).let { tr("${state.cameraCount} míst, naposledy ověřeno $it", "${state.cameraCount} places, last checked $it") }
             },

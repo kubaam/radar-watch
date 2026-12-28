@@ -90,6 +90,8 @@ class CameraUpdater(context: Context) {
     fun covers(country: String, lat: Double, lon: Double): Boolean =
         db.regionUpdates().keys.any { it == "$TILE_REGION${tileAt(lat, lon).name}" || it == "$MAPATLAS_REGION$country" }
 
+    fun lastCheckMs(country: String, position: Pair<Double, Double>?): Long = lastCheckMs(db.regionUpdates(), country, position)
+
     private fun postpone(region: String) {
         val count = failures.merge(region, 1, Int::plus) ?: 1
         val delay = (BASE_RETRY_MS shl (count - 1).coerceAtMost(5)) + Random.nextLong(BASE_RETRY_MS)
@@ -128,5 +130,19 @@ class CameraUpdater(context: Context) {
         /** Rebuilt daily by .github/workflows/world.yml from OpenStreetMap; the public servers are often overloaded. */
         private const val WORLD_TILES = "https://raw.githubusercontent.com/kubaam/radar-watch/data/world"
         private const val BASE_RETRY_MS = 5 * 60_000L
+
+        /**
+         * When the cameras around the car were last compared with both big sources, 0 while some come only from the
+         * installation. The older time counts, so that a source that answers does not hide one that fails.
+         */
+        fun lastCheckMs(updates: Map<String, Long>, country: String, position: Pair<Double, Double>?): Long {
+            val tile = if (position != null) {
+                updates["$TILE_REGION${tileAt(position.first, position.second).name}"]
+            } else { // The car was last in the tile that was checked last.
+                updates.filterKeys { it.startsWith(TILE_REGION) }.values.maxOrNull()
+            }
+            // Where MapAtlas has never sent anything, there is only the tile.
+            return minOf(tile ?: 0, updates["$MAPATLAS_REGION$country"] ?: Long.MAX_VALUE)
+        }
     }
 }

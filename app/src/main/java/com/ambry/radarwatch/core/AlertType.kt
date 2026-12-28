@@ -27,6 +27,9 @@ enum class AlertType(val tone: Tone, val kind: CameraKind? = null, private val s
     val levels: List<AlertLevel> get() = AlertLevel.entries.filter { spoken || it != AlertLevel.VOICE }
     val defaultLevel: AlertLevel get() = levels.first()
 
+    /** About someone who may be measuring or watching here. It is told only once, so nothing may cut it off. */
+    val mustBeHeard: Boolean get() = if (kind != null) !kind.isTraffic else this == RADIO || this == SIGN
+
     companion object {
         fun of(kind: CameraKind): AlertType = entries.first { it.kind == kind }
 
