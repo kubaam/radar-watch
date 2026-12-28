@@ -71,8 +71,33 @@ class RadioTest {
         assertEquals("Axon", RadioSignatures.matchBroadcast(anyMac, null, part(0x21, *IntArray(16), *text("BWCDEVICE")))?.maker)
         assertEquals("Motorola Solutions", RadioSignatures.matchBroadcast(anyMac, null, part(0xFF, 0xEC, 0x04, 1))?.maker)
         assertFalse(RadioSignatures.isPolice("Motorola Solutions"))
-        assertTrue(RadioSignatures.isCommon("Motorola Solutions"))
-        assertFalse(RadioSignatures.isCommon("Axon"))
+        assertTrue(RadioSignatures.isServiceRadio("Motorola Solutions"))
+        assertFalse(RadioSignatures.isServiceRadio("Axon"))
+    }
+
+    /** Two cars at 90 km/h: the police car is heard weakly from afar and never stays close. */
+    @Test
+    fun `an oncoming police radio is told from its first weak broadcast`() {
+        val maker = RadioSignatures.matchBroadcast(anyMac, null, part(0xFF, 0xEC, 0x04, 1))!!.maker
+        assertEquals(RadioNews.FOUND, RadioTracker().onSighting(anyMac, -94, 0, checked = true, maker = maker))
+    }
+
+    @Test
+    fun `knows service radios by address`() {
+        assertEquals("Airbus Tetrapol", RadioSignatures.match("c4:7c:8d:91:22:33", null))
+        assertEquals("Sepura", RadioSignatures.match("00:1e:96:11:22:33", null))
+        assertNull(RadioSignatures.match("00:18:85:11:22:33", null)) // Cameras on buildings.
+    }
+
+    @Test
+    fun `the list of unknown transmitters leaves out phones of strangers and old ones`() {
+        val nearby = NearbyRadios()
+        nearby.onHeard("a", null, part(0xFF, 0x4C, 0x00, 1), -40, 200_000)
+        nearby.onHeard("b", "SC20", part(0xFF, 0x99, 0x09, 1), -80, 200_000)
+        nearby.onHeard("b", "SC20", part(0xFF, 0x99, 0x09, 1), -70, 201_000)
+        nearby.onHeard("c", "net", null, -60, 200_000)
+        nearby.onHeard("d", "old", null, -50, 1_000)
+        assertEquals(listOf("Wi-Fi c -60 dBm net", "BLE b -70 dBm SC20 04ff990901"), nearby.describe(202_000))
     }
 
     @Test

@@ -24,6 +24,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,9 +79,10 @@ internal fun SettingsScreen(
     val second: @Composable () -> Unit = {
         SourcesCard(options, state, rootBusy, actions)
         DataCard(options, state, link, actions, phone)
-        LinkCard(link, actions)
+        LinkCard(link, actions, phone)
         UpdateCard(link, version, update, phone)
         if (events.isNotEmpty()) EventCard(events)
+        LogCard(link, phone)
         Text(
             tr("Data: © přispěvatelé OpenStreetMap (ODbL), MapAtlas (CC BY 4.0), město Most. Databáze nejsou úplné, řiďte se značkami.", "Data: © OpenStreetMap contributors (ODbL), MapAtlas (CC BY 4.0), city of Most. The databases are not complete, follow the road signs."),
             color = Muted, fontSize = 13.sp,
@@ -339,7 +343,7 @@ private fun DataCard(options: Options, state: WatchState, link: LinkView, action
 }
 
 @Composable
-private fun LinkCard(link: LinkView, actions: Actions) = Card(tr("Propojení telefonů", "Linked phones")) {
+private fun LinkCard(link: LinkView, actions: Actions, phone: PhoneActions) = Card(tr("Propojení telefonů", "Linked phones")) {
     val other = if (link.controller) tr("Dash telefon", "Dash phone") else tr("Ovládací telefon", "Controlling phone")
     Text(
         when {
@@ -350,6 +354,15 @@ private fun LinkCard(link: LinkView, actions: Actions) = Card(tr("Propojení tel
         Modifier.padding(top = 6.dp), Muted, 14.sp, lineHeight = 18.sp,
     )
     if (link.linked) {
+        if (link.controller) {
+            var receives by remember { mutableStateOf(phone.receivesClips()) }
+            Option(
+                tr("Stahovat záběry z dashcam", "Download dashcam clips"),
+                link.download?.let { (name, percent) -> tr("Stahuji $name: $percent %", "Downloading $name: $percent%") }
+                    ?: tr("Uložená videa se sama zkopírují sem do Filmy/RadarWatch. Nejrychleji přes hotspot, přes Bluetooth za jízdy jen pomalu.", "Saved videos copy themselves here to Movies/RadarWatch. Fastest over the hotspot, over Bluetooth only slowly during a ride."),
+                receives,
+            ) { receives = it; phone.setReceiveClips(it) }
+        }
         if (link.code != null) WifiLinkHelp(link) else if (link.controller) Text(
             tr(
                 "Automatický hotspot: Nastavení, Režimy a rutiny, nová rutina. Když: připojené zařízení Bluetooth, vyberte dash telefon. " +
@@ -436,6 +449,31 @@ private fun EventCard(events: List<Pair<Long, String>>) = Card(tr("Poslední ud�
     for ((at, text) in events) Row(Modifier.padding(top = 6.dp)) {
         Text(time.format(Date(at)), Modifier.width(104.dp), Muted, 14.sp)
         Text(text, color = SignWhite, fontSize = 14.sp)
+    }
+}
+
+/** For finding out why the app was silent. */
+@Composable
+private fun LogCard(link: LinkView, phone: PhoneActions) = Card(tr("Ladicí záznam", "Debug log")) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Text(
+        if (link.controller) tr("Co slyšel a dělal dash telefon. Stahuje se sám, když jsou telefony spojené.", "What the dash phone heard and did. It downloads by itself while the phones are linked.")
+        else tr("Co telefon slyšel a dělal. Když kolem projede policie, dejte „Hlídka tady“: uloží se všechno, co kolem vysílalo.", "What the phone heard and did. When the police pass, tap “Patrol here”: everything that transmitted nearby gets saved."),
+        Modifier.padding(top = 6.dp), Muted, 14.sp, lineHeight = 18.sp,
+    )
+    Row {
+        TextButton({ open = !open }) { Text(if (open) tr("Skrýt", "Hide") else tr("Zobrazit", "Show"), color = SignWhite) }
+        TextButton(phone.saveLog) { Text(tr("Uložit do souboru", "Save to a file"), color = SignWhite) }
+    }
+    if (open) {
+        val lines by produceState(emptyList<String>()) {
+            while (true) {
+                value = phone.loadLog()
+                delay(5_000)
+            }
+        }
+        if (lines.isEmpty()) Text(tr("Zatím prázdný", "Empty so far"), color = Muted, fontSize = 14.sp)
+        for (line in lines) Text(line, Modifier.padding(top = 2.dp), SignWhite, 12.sp, lineHeight = 15.sp)
     }
 }
 

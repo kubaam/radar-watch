@@ -25,6 +25,7 @@ class WifiMonitor(
             if (!wanted) end(shell)
             try {
                 shell.inputStream.bufferedReader().forEachLine { line ->
+                    if (line == "READY" || line == "UNSUPPORTED" || line == "BUSY") DebugLog.add("Wi-Fi capture: $line")
                     when (line) {
                         "READY" -> {
                             refusals = 0

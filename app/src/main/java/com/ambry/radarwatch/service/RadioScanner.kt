@@ -21,9 +21,11 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.ambry.radarwatch.core.NearbyRadios
 import com.ambry.radarwatch.core.RadioSignatures
 import com.ambry.radarwatch.core.SweepReader
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /** Listens for Wi-Fi and Bluetooth LE transmitters of enforcement equipment while driving. */
@@ -35,15 +37,21 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
     private var running = false
     private var rootScanner: Process? = null
     private var ticks = 0
+    private var broadcasts = 0
+    private val networks = AtomicInteger()
+    private val nearby = NearbyRadios()
 
     private val bleCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val record = result.scanRecord ?: return
+            broadcasts++
+            nearby.onHeard(result.device.address, record.deviceName, record.bytes, result.rssi, SystemClock.elapsedRealtime())
             RadioSignatures.matchBroadcast(result.device.address, record.deviceName, record.bytes)?.let { onHit(it.maker, it.id, result.rssi) }
         }
 
         override fun onScanFailed(errorCode: Int) {
             Log.w(TAG, "Bluetooth scan failed: $errorCode")
+            DebugLog.add("Bluetooth scan failed: $errorCode")
             if (running) scanBluetooth(BLE_RETRY_MS)
         }
     }
@@ -82,6 +90,23 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         }
     }
 
+    /** Says every minute whether the radios hear anything at all. A deaf Bluetooth scan is started again. */
+    private val healthTick = object : Runnable {
+        override fun run() {
+            val bluetoothOn = context.canHearBluetooth()
+            DebugLog.add("Radio: Bluetooth ${if (bluetoothOn) "on" else "OFF"}, $broadcasts broadcasts, ${networks.getAndSet(0)} networks seen in a minute, root scan ${rootScanner != null}")
+            if (bluetoothOn && broadcasts == 0) scanBluetooth()
+            broadcasts = 0
+            handler.postDelayed(this, HEALTH_MS)
+        }
+    }
+
+    /** Writes everything unknown around the car to the debug log. */
+    fun logNearby() {
+        DebugLog.add("Patrol marked by the driver, transmitters of the last 2 minutes:")
+        nearby.describe(SystemClock.elapsedRealtime()).forEach { DebugLog.add("  $it") }
+    }
+
     private fun scanBluetooth(delayMs: Long = 0) {
         handler.removeCallbacks(bleTick)
         handler.postDelayed(bleTick, delayMs)
@@ -114,6 +139,8 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         ContextCompat.registerReceiver(context, bluetoothSwitched, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
         handler.post(wifiTick)
         scanBluetooth()
+        broadcasts = 0
+        handler.postDelayed(healthTick, HEALTH_MS)
     }
 
     fun stop() {
@@ -121,6 +148,7 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         running = false
         handler.removeCallbacks(wifiTick)
         handler.removeCallbacks(bleTick)
+        handler.removeCallbacks(healthTick)
         rootScanner?.destroy()
         rootScanner = null
         context.unregisterReceiver(wifiReceiver)
@@ -167,6 +195,8 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
     }
 
     private fun check(mac: String, name: String?, rssi: Int?) {
+        networks.incrementAndGet()
+        nearby.onHeard(mac, name, null, rssi ?: UNKNOWN_DBM, SystemClock.elapsedRealtime())
         RadioSignatures.match(mac, name)?.let { onHit(it, mac, rssi) }
     }
 
@@ -181,6 +211,8 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         const val BLE_PERIOD_MS = 5 * 60_000L
         /** Android allows five starts in half a minute. */
         const val BLE_RETRY_MS = 30_000L
+        const val HEALTH_MS = 60_000L
+        const val UNKNOWN_DBM = -100
     }
 }
 

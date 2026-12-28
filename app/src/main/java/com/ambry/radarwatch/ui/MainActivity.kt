@@ -59,6 +59,7 @@ import com.ambry.radarwatch.service.Mode
 import com.ambry.radarwatch.service.Announcer
 import com.ambry.radarwatch.service.AppUpdater
 import com.ambry.radarwatch.service.HiddenWaze
+import com.ambry.radarwatch.service.DebugLog
 import com.ambry.radarwatch.service.LinkService
 import com.ambry.radarwatch.service.LinkState
 import com.ambry.radarwatch.service.READS_OTHER_APPS
@@ -68,6 +69,7 @@ import com.ambry.radarwatch.service.WatchService
 import com.ambry.radarwatch.service.WatchState
 import com.ambry.radarwatch.service.mayScanBluetooth
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -172,6 +174,27 @@ class MainActivity : ComponentActivity() {
         if (uri != null) lifecycleScope.launch { message = withContext(Dispatchers.IO) { readBackup(uri) } }
     }
 
+    private val logTarget = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) lifecycleScope.launch { message = withContext(Dispatchers.IO) { writeLog(uri) } }
+    }
+
+    /** The controlling phone shows what the dash phone heard. */
+    private fun logDir(): File = if (settings.controller && settings.linkAddress.isNotEmpty()) DebugLog.receivedDir(this) else DebugLog.ownDir(this)
+
+    private fun writeLog(uri: Uri): String = try {
+        val out = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open $uri")
+        out.use { target ->
+            for (file in DebugLog.files(logDir())) {
+                target.write("=== ${file.name}\n".toByteArray())
+                file.inputStream().use { it.copyTo(target) }
+            }
+        }
+        tr("Záznam uložen.", "The log was saved.")
+    } catch (e: IOException) {
+        Log.w(TAG, "Log not written", e)
+        tr("Záznam se nepodařilo uložit.", "The log could not be saved.")
+    }
+
     private fun writeBackup(uri: Uri): String = try {
         val backup = CameraDb.get(this).backup()
         val out = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open $uri")
@@ -243,7 +266,7 @@ class MainActivity : ComponentActivity() {
                 message = message ?: link.message.takeIf { controller },
                 rootBusy = rootBusy,
                 sources = if (READS_OTHER_APPS) LiveSources(options.appReports, readsScreens) else null,
-                link = LinkView(linked, controller, link.connected, link.version, LinkCode.parse(settings.linkAddress)?.text),
+                link = LinkView(linked, controller, link.connected, link.version, LinkCode.parse(settings.linkAddress)?.text, link.download),
                 version = version,
                 update = update,
                 loadEvents = { if (controller) LinkState.flow.value.events else withContext(Dispatchers.IO) { db.recentEvents(30) } },
@@ -277,6 +300,10 @@ class MainActivity : ComponentActivity() {
         pasteGroup = ::pasteGroup,
         saveBackup = { backupTarget.launch("radar-watch-${LocalDate.now()}.json") },
         loadBackup = { backupSource.launch(arrayOf("*/*")) },
+        saveLog = { logTarget.launch("radar-watch-log-${LocalDate.now()}.txt") },
+        loadLog = { withContext(Dispatchers.IO) { DebugLog.tail(logDir(), 150) } },
+        receivesClips = { settings.receiveClips },
+        setReceiveClips = { settings.receiveClips = it },
     )
 
     /** The tile asks for watching this way when Android would not let it start the service itself. */

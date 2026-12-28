@@ -163,6 +163,17 @@ class Settings(context: Context) {
     /** This phone only controls the other one. */
     var controller by flag(false)
 
+    /** On the controlling phone: download clips from the dash phone. */
+    var receiveClips by flag(true)
+    private var clipsReceived by text("")
+
+    fun hasReceived(clip: String): Boolean = clip in clipsReceived.split(',')
+
+    /** Remembered even after the clip is deleted here, so that it does not come back. */
+    fun addReceived(clip: String) {
+        clipsReceived = (clipsReceived.split(',').filter { it.isNotEmpty() } + clip).takeLast(2_000).joinToString(",")
+    }
+
     var radio by flag(true)
     var signs by flag(false)
     var root by flag(false)

@@ -2,6 +2,8 @@ package com.ambry.radarwatch.service
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContentUris
+import android.os.ParcelFileDescriptor
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -74,6 +76,78 @@ class DashcamStorage(private val context: Context) {
             }
         }
         return !hasWaiting()
+    }
+
+    /** Pieces of clips coming from the dash phone. */
+    val incomingDir: File by lazy { File(baseDir, "incoming").apply { mkdirs() } }
+
+    /** Moves a downloaded clip among those of this phone. */
+    fun keepReceived(file: File): Boolean {
+        if (!file.renameTo(File(waitingDir, file.name))) return false
+        if (isUnlocked()) publishWaiting()
+        return true
+    }
+
+    fun hasRoomFor(bytes: Long): Boolean = baseDir.usableSpace > bytes * 2 + RESERVE_BYTES
+
+    /** Saved clips and their subtitles, the newest first. Those hidden before the first unlock are among them. */
+    fun savedClips(): List<Offer> {
+        val now = System.currentTimeMillis()
+        // The muxer writes right into the final file.
+        val files = (waitingDir.listFiles().orEmpty() + savedDir.listFiles().orEmpty())
+            .filter { isClip(it.name) && now - it.lastModified() > STILL_WRITTEN_MS }.map { Offer(it.name, it.length()) }
+        return (files + galleryClips().map { (name, clip) -> Offer(name, clip.second) }).distinctBy { it.name }.sortedByDescending { it.name }
+    }
+
+    private fun galleryClips(): Map<String, Pair<Uri, Long>> {
+        if (Build.VERSION.SDK_INT < 29 || !isUnlocked()) return emptyMap()
+        val clips = HashMap<String, Pair<Uri, Long>>()
+        try {
+            val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE)
+            context.contentResolver.query(
+                collection, columns, "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
+                arrayOf("${Environment.DIRECTORY_MOVIES}/RadarWatch/"), null,
+            )?.use {
+                while (it.moveToNext()) {
+                    val name = it.getString(1) ?: continue
+                    if (isClip(name)) clips[name] = ContentUris.withAppendedId(collection, it.getLong(0)) to it.getLong(2)
+                }
+            }
+        } catch (e: IllegalArgumentException) { // Right after the unlock the gallery may not have its storage yet.
+            Log.w(TAG, "The gallery does not list clips", e)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "The gallery does not list clips", e)
+        }
+        return clips
+    }
+
+    /** Up to [max] bytes of a saved clip from [at]. Empty when it is gone. */
+    fun readClip(name: String, at: Long, max: Int): ByteArray {
+        if (!isClip(name)) return ByteArray(0)
+        return try {
+            val file = listOf(waitingDir, savedDir).map { File(it, name) }.firstOrNull(File::exists)
+            if (file != null) return readPart(file, at, max)
+            val uri = galleryClips()[name]?.first ?: return ByteArray(0)
+            val clip = context.contentResolver.openFileDescriptor(uri, "r") ?: return ByteArray(0)
+            ParcelFileDescriptor.AutoCloseInputStream(clip).use { input ->
+                input.channel.position(at)
+                val buffer = ByteArray(max)
+                var size = 0
+                while (size < max) {
+                    val read = input.read(buffer, size, max - size)
+                    if (read < 0) break
+                    size += read
+                }
+                buffer.copyOf(size)
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "$name cannot be read: ${e.message}")
+            ByteArray(0)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "$name cannot be read: ${e.message}")
+            ByteArray(0)
+        }
     }
 
     fun hasWaiting(): Boolean = !waitingDir.listFiles().isNullOrEmpty()
@@ -302,6 +376,7 @@ class DashcamStorage(private val context: Context) {
     private companion object {
         const val TAG = "RadarWatch"
         const val MIN_FREE_BYTES = 1_500L * 1024 * 1024
+        const val STILL_WRITTEN_MS = 15_000L
         const val RESERVE_BYTES = 200L * 1024 * 1024
         const val MAX_SAMPLE_BYTES = 4 * 1024 * 1024
         const val MAX_TRACK_POINTS = 600

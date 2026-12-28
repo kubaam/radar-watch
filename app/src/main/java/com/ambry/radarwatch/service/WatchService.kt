@@ -181,6 +181,7 @@ class WatchService : LifecycleService() {
     private var lastSignAt = -SIGN_COOLDOWN_MS
     private var shownStatus: Any = ""
     private val transmitters = RadioTracker()
+    private val hitsLogged = HashMap<String, Long>()
     private var shownAlert: ShownAlert? = null
     private var bannerCamera: SpeedCamera? = null
     private var lastIncidentAt = -INCIDENT_COOLDOWN_MS
@@ -288,6 +289,7 @@ class WatchService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        DebugLog.open(this)
         settings = Settings(this)
         db = CameraDb.get(this)
         updater = CameraUpdater(this)
@@ -947,14 +949,22 @@ class WatchService : LifecycleService() {
     }
 
     private fun onRadioHit(maker: String, id: String, rssi: Int?, checked: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - (hitsLogged[id] ?: -HIT_LOG_MS) >= HIT_LOG_MS) {
+            if (hitsLogged.size > 200) hitsLogged.clear()
+            hitsLogged[id] = now
+            DebugLog.add("Heard $maker $id $rssi dBm, mode $mode, level ${settings.level(AlertType.RADIO)}")
+        }
         if (mode != Mode.DRIVING) return
-        val news = transmitters.onSighting(id, rssi, SystemClock.elapsedRealtime(), checked, maker) ?: return
+        val news = transmitters.onSighting(id, rssi, now, checked, maker) ?: return
         val police = RadioSignatures.isPolice(maker)
         val strength = rssi?.let { " $it dBm" }.orEmpty()
         event(tr("Vysílač $maker v dosahu ($id$strength)", "$maker transmitter in range ($id$strength)"))
-        if (news != RadioNews.CLOSE && RadioSignatures.isCommon(maker)) return
         if (police) markPatrolHere()
-        val text = when (news) {
+        val text = if (RadioSignatures.isServiceRadio(maker)) when (news) {
+            RadioNews.CLOSE -> tr("Služební vysílačka $maker hned vedle", "$maker service radio right here")
+            RadioNews.FOUND -> tr("V dosahu je služební vysílačka $maker", "$maker service radio in range")
+        } else when (news) {
             RadioNews.CLOSE -> tr("Technika $maker vysílá hned vedle", "$maker equipment is transmitting right here")
             RadioNews.FOUND -> tr("V dosahu vysílá technika $maker", "$maker equipment is transmitting in range")
         }
@@ -985,6 +995,7 @@ class WatchService : LifecycleService() {
 
     /** Unlike [report], this one is over in an hour. */
     private fun reportPatrol() {
+        radio.logNearby()
         val fix = freshFix() ?: return
         val patrol = Patrol(CameraKind.PATROL, fix.lat, fix.lon, System.currentTimeMillis())
         patrols.add(patrol, patrol.atMs)
@@ -1108,6 +1119,7 @@ class WatchService : LifecycleService() {
 
     private fun event(text: String) {
         Log.i(TAG, text)
+        DebugLog.add(text)
         db.log(System.currentTimeMillis(), text)
         val count = db.count()
         val checkedMs = lastCheckMs()
@@ -1211,6 +1223,7 @@ class WatchService : LifecycleService() {
 
     companion object {
         const val ACTION_STOP = "stop"
+        private const val HIT_LOG_MS = 5_000L
         const val ACTION_REPORT = "report"
         const val ACTION_PATROL = "patrol"
         const val ACTION_RESTORE = "restore"

@@ -38,6 +38,18 @@ object RadioSignatures {
         "48468D" to "Zepcam",
         "50FF990" to "Simicon",
         "04C3E69" to "Ekin",
+        "C47C8D9" to "Airbus Tetrapol", // The Czech police network Pegas is a Tetrapol one.
+        "28FD80C" to "Airbus Tetra",
+        "001E96" to "Sepura",
+        "000418" to "Teltronic",
+        "000FE3" to "Damm",
+        "6469BC" to "Hytera",
+        "9C066E" to "Hytera",
+        // The older blocks of Motorola belonged to makers of cameras on buildings, so they are left out.
+        "4CCC34" to MOTOROLA,
+        "10746F" to MOTOROLA,
+        "9C862B" to MOTOROLA,
+        "B8E28C" to MOTOROLA,
     ) + tattile.associateWith { "Tattile" }
 
     /** Cameras that officers wear or have in the car, so where they are, the police are. */
@@ -119,11 +131,33 @@ object RadioSignatures {
     private val SERIAL = Regex("[0-9A-Z]{$SERIAL_LENGTH}")
     private val AXON_SERIAL = Regex("\u0002([0-9A-Z]{9})")
 
-    /** Also makes radios for shops and factories, so it does not mean the police. */
     private const val MOTOROLA = "Motorola Solutions"
 
-    /** Heard from so many buildings that only a transmitter close to the car is worth a warning. */
-    fun isCommon(maker: String): Boolean = maker == MOTOROLA
+    /**
+     * Radios of the police, but also of guards, shops and factories. They warn from the first broadcast all the same:
+     * a police car coming the other way is close for a second or two only, so waiting for a strong signal misses it.
+     */
+    private val radios = setOf(MOTOROLA, "Airbus Tetrapol", "Airbus Tetra", "Sepura", "Teltronic", "Damm", "Hytera")
+
+    fun isServiceRadio(maker: String): Boolean = maker in radios
+
+    /** Apple, Microsoft, Samsung and Google: phones, watches, headphones and computers of people around. */
+    private val consumer = setOf(0x004C, 0x0006, 0x0075, 0x00E0)
+    private val consumerServices = setOf(0xFE9F, 0xFCF1, 0xFE2C, 0xFEF3, 0xFD5A, 0xFD6F)
+
+    fun isConsumer(record: ByteArray): Boolean {
+        var at = 0
+        while (at + 3 < record.size) {
+            val length = record[at].toInt() and 0xFF
+            if (length == 0 || at + length >= record.size) return false
+            if (length >= 3) when (record[at + 1].toInt() and 0xFF) {
+                0xFF -> if (record.number(at + 2) in consumer) return true
+                0x03, 0x16 -> if (record.number(at + 2) in consumerServices) return true
+            }
+            at += length + 1
+        }
+        return false
+    }
 
     private val services = mapOf(0xFC81 to AXON, 0xFE6B to AXON, 0xFE6C to AXON, 0xFD8E to MOTOROLA, 0xFE04 to MOTOROLA)
 

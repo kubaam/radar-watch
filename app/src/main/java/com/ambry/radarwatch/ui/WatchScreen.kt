@@ -116,6 +116,8 @@ data class LinkView(
     val linked: Boolean, val controller: Boolean, val connected: Boolean, val version: String? = null,
     /** Set when the phones are linked over Wi-Fi. */
     val code: String? = null,
+    /** The clip coming from the dash phone and its percent. */
+    val download: Pair<String, Int>? = null,
 ) {
     /** A command to a phone out of range would be lost. */
     val reachable: Boolean get() = !controller || connected
@@ -179,6 +181,10 @@ class PhoneActions(
     val pasteGroup: () -> Unit,
     val saveBackup: () -> Unit,
     val loadBackup: () -> Unit,
+    val saveLog: () -> Unit,
+    val loadLog: suspend () -> List<String>,
+    val receivesClips: () -> Boolean,
+    val setReceiveClips: (Boolean) -> Unit,
 )
 
 @Composable

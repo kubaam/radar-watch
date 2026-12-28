@@ -46,6 +46,8 @@ import com.ambry.radarwatch.data.Settings
 import com.ambry.radarwatch.ui.MainActivity
 import com.ambry.radarwatch.ui.readOptions
 import java.io.Closeable
+import java.io.File
+import com.ambry.radarwatch.core.isNewer
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -74,6 +76,8 @@ data class LinkState(
     val message: String? = null,
     /** Version of the app in the dash phone, null when it is too old to say. */
     val version: String? = null,
+    /** The clip coming from the dash phone and how many percent of it are here. */
+    val download: Pair<String, Int>? = null,
 ) {
     companion object {
         val flow = MutableStateFlow(LinkState())
@@ -135,6 +139,7 @@ class LinkService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        DebugLog.open(this)
         settings = Settings(this)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_LINK, tr("Propojení telefonů", "Linked phones"), NotificationManager.IMPORTANCE_LOW))
@@ -237,7 +242,8 @@ class LinkService : Service() {
 
     private fun onConnection(connected: Boolean, controller: Boolean) {
         // The message would stay for as long as the phones are apart.
-        LinkState.flow.update { it.copy(connected = connected, message = null) }
+        LinkState.flow.update { it.copy(connected = connected, message = null, download = null) }
+        DebugLog.add(if (connected) "Linked phone connected" else "Linked phone disconnected")
         mainHandler.post {
             if (link == null) return@post // Destroyed meanwhile.
             getSystemService(NotificationManager::class.java).notify(ID_LINK, notification())
@@ -284,6 +290,16 @@ class LinkService : Service() {
         private var lastSent = ""
         private var events = emptyList<Pair<Long, String>>()
         private var eventsOf = -1
+        private var checkedMs = 0L
+        private val clips = DashcamStorage(this@LinkService)
+        private val logsDir = DebugLog.receivedDir(this@LinkService)
+        /** Files for the other phone. It asks for one piece after another, so there is never more than one. */
+        private val answers = LinkedBlockingQueue<String>()
+        private var askedForFiles = false
+        private val askForFiles = Runnable { send("files", true) }
+        private val receiver = FileReceiver(
+            clips.incomingDir, logsDir, wantsClips = { settings.receiveClips }, isDone = settings::hasReceived, hasRoom = clips::hasRoomFor,
+        ) { file -> clips.keepReceived(file).also { if (it) settings.addReceived(file.name) } }
         private val worker = thread(name = "link") { run() }
 
         fun close() {
@@ -387,7 +403,10 @@ class LinkService : Service() {
 
         private fun talk(wire: Wire) {
             outbox.clear()
+            answers.clear()
+            askedForFiles = false
             lastSent = ""
+            checkedMs = 0
             onConnection(true, controller)
             val writer = thread(name = "link-writer") {
                 try {
@@ -404,7 +423,18 @@ class LinkService : Service() {
                     if (controller && code != null) wakeLock.acquire(AWAKE_MS)
                     if (line.isEmpty()) continue
                     try {
-                        if (controller) show(decodeSnapshot(line)) else obey(JSONObject(line))
+                        when {
+                            !controller -> JSONObject(line).let { if (!giveFiles(it, wire is BluetoothWire)) obey(it) }
+                            line.startsWith(FILE_LINE) -> takeFiles(line.substring(FILE_LINE.length), wire is BluetoothWire)
+                            else -> {
+                                show(decodeSnapshot(line))
+                                // An older dash phone would not understand.
+                                if (!askedForFiles && !isNewer(FILES_SINCE, LinkState.flow.value.version ?: "0")) {
+                                    askedForFiles = true
+                                    askForFiles.run()
+                                }
+                            }
+                        }
                     } catch (e: JSONException) {
                         Log.w(TAG, "The other phone sent something unknown", e)
                     } catch (e: IllegalArgumentException) {
@@ -413,6 +443,7 @@ class LinkService : Service() {
                 }
             } finally {
                 writer.interrupt()
+                mainHandler.removeCallbacksAndMessages(receiver)
                 closeQuietly()
                 onConnection(false, controller)
             }
@@ -420,7 +451,14 @@ class LinkService : Service() {
 
         /** Waits until something on the screen changes, at most once a second. Empty when nothing did for a while. */
         private fun nextSnapshot(): String {
-            repeat((HEARTBEAT_MS / 1_000).toInt()) {
+            val endMs = SystemClock.elapsedRealtime() + HEARTBEAT_MS
+            while (SystemClock.elapsedRealtime() < endMs) {
+                val untilCheck = checkedMs + 1_000 - SystemClock.elapsedRealtime()
+                if (untilCheck > 0) {
+                    answers.poll(untilCheck, TimeUnit.MILLISECONDS)?.let { return it }
+                    continue
+                }
+                checkedMs = SystemClock.elapsedRealtime()
                 val state = WatchState.flow.value
                 if (state.eventVersion != eventsOf) {
                     events = CameraDb.get(this@LinkService).recentEvents(EVENTS)
@@ -431,9 +469,56 @@ class LinkService : Service() {
                     lastSent = line
                     return line
                 }
-                Thread.sleep(1_000)
             }
             return ""
+        }
+
+        /** Answers the other phone when it wants files, false when it wants something else. */
+        private fun giveFiles(command: JSONObject, bluetooth: Boolean): Boolean {
+            when (command.getString(NAME)) {
+                "files" -> answers += encodeOffers(DebugLog.files(DebugLog.ownDir(this@LinkService)).map { Offer(it.name, it.length()) } + clips.savedClips().take(MAX_OFFERS))
+                "fetch" -> {
+                    // A parked phone would fall asleep in the middle of a clip.
+                    wakeLock.acquire(AWAKE_MS)
+                    val wanted = command.getJSONObject(VALUE)
+                    val name = wanted.getString("name")
+                    val at = wanted.getLong("at").coerceAtLeast(0)
+                    val max = if (!bluetooth) WIFI_PART else if (rides()) RIDE_PART else BLUETOOTH_PART
+                    val data = if (DebugLog.isLog(name)) readLog(name, at, max) else clips.readClip(name, at, max)
+                    answers += encodePart(name, at, data)
+                }
+                else -> return false
+            }
+            return true
+        }
+
+        private fun readLog(name: String, at: Long, max: Int): ByteArray = try {
+            readPart(File(DebugLog.ownDir(this@LinkService), name), at, max)
+        } catch (e: IOException) {
+            Log.w(TAG, "$name cannot be read: ${e.message}")
+            ByteArray(0)
+        }
+
+        private fun rides(): Boolean = WatchState.flow.value.let { it.mode == Mode.DRIVING && (it.fix?.speedKph ?: 0.0) > 5 }
+
+        private fun takeFiles(line: String, bluetooth: Boolean) {
+            val ask = receiver.onLine(line)
+            LinkState.flow.update { it.copy(download = receiver.progress) }
+            if (ask == null) {
+                DebugLog.prune(logsDir)
+                if (clips.hasWaiting() && clips.isUnlocked()) clips.publishWaiting()
+                later(FILES_AGAIN_MS, askForFiles)
+                return
+            }
+            wakeLock.acquire(AWAKE_MS)
+            val next = Runnable { send("fetch", JSONObject().put("name", ask.name).put("at", ask.at)) }
+            // Over Bluetooth a download takes time from listening for the police, so during a ride it only trickles.
+            if (bluetooth && rides()) later(RIDE_PAUSE_MS, next) else next.run()
+        }
+
+        /** Marked with [receiver], so that the end of this connection cancels it. */
+        private fun later(delayMs: Long, what: Runnable) {
+            mainHandler.postAtTime(what, receiver, SystemClock.uptimeMillis() + delayMs)
         }
     }
 
@@ -518,6 +603,12 @@ class LinkService : Service() {
         private const val ID_LINK = 3
         private const val ID_NEAR = 4
         private const val EVENTS = 15
+        private const val MAX_OFFERS = 200
+        private const val FILES_AGAIN_MS = 15_000L
+        private const val WIFI_PART = 256 * 1024
+        private const val BLUETOOTH_PART = 64 * 1024
+        private const val RIDE_PART = 16 * 1024
+        private const val RIDE_PAUSE_MS = 1_000L
         private const val UPDATE_CHECK_MS = 30 * 60_000L
         const val HEARTBEAT_MS = 5_000L
         private const val AWAKE_MS = 30_000L
