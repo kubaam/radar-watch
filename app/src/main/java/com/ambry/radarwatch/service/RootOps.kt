@@ -15,6 +15,7 @@ object RootOps {
     private const val SCRIPT = "/data/adb/service.d/radar-watch.sh"
     private const val MONITOR = "/data/adb/radar-watch/monitor.sh"
     private const val STATE_DIR = "/data/adb/radar-watch"
+    private val SAFE_COMPONENT = Regex("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")
 
     /**
      * Grants permissions, exempts the app from battery limits and installs a boot watchdog that
@@ -94,11 +95,14 @@ object RootOps {
         run("am start -n " + ComponentName(context, MainActivity::class.java).flattenToString())
 
     /** Opens another app on a display of ours, which only root may do. A locked phone would keep it asleep. */
-    fun openOnDisplay(activity: ComponentName, display: Int, unlock: Boolean): Boolean = run(
+    fun openOnDisplay(activity: ComponentName, display: Int, unlock: Boolean): Boolean {
+        val name = activity.flattenToString()
+        // The other app chose the name of its activity, and this goes to a root shell.
+        if (!SAFE_COMPONENT.matches(name)) return false
+        val start = "am start --display $display -n '$name'"
         // An app that is slow to start may fall asleep before it is ready, the second start wakes it up.
-        (if (unlock) "wm dismiss-keyguard\n" else "") + "am start --display $display -n '${activity.flattenToString()}'\nsleep 10\n" +
-            "am start --display $display -n '${activity.flattenToString()}'",
-    )
+        return run((if (unlock) "wm dismiss-keyguard\n" else "") + "$start\nsleep 10\n$start")
+    }
 
     fun pressBack(display: Int): Boolean = run("input -d $display keyevent 4")
 
