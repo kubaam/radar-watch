@@ -20,6 +20,7 @@ restore() {
 
 [ -w $MODE ] || { echo UNSUPPORTED; exit 1; }
 [ "$1" = restore ] && { restore; exit 0; }
+command -v iw >/dev/null && command -v tcpdump >/dev/null || { echo UNSUPPORTED; exit 1; }
 
 case "$(cmd wifi status | head -1)" in *enabled*) wifi=on ;; *) wifi=off ;; esac
 printf '%s\n%s\n' $$ $wifi > $STATE
@@ -30,16 +31,24 @@ svc wifi disable
 sleep 3
 ip link set wlan0 down
 sleep 2
-echo 4 > $MODE && ip link set wlan0 up || { echo UNSUPPORTED; exit 1; }
+for _ in 1 2 3; do
+    echo 4 > $MODE 2>/dev/null && break
+    sleep 2
+done
+[ "$(cat $MODE)" = 4 ] && ip link set wlan0 up || { echo BUSY; exit 1; }
 echo READY
 
 while :; do
     for channel in 1 6 11 36 44 1 6 11 3 8 13 1 6 11 40 48 149; do # The usual 2.4 GHz channels reach farthest.
-        iw dev wlan0 set channel $channel 2>/dev/null && sleep 0.25
+        iw dev wlan0 set channel $channel 2>/dev/null && sleep 0.25 || sleep 0.05
     done
 done &
 hopper=$!
-tcpdump -i wlan0 -e -nn -l -s 256 2>/dev/null | grep --line-buffered -iE "$1" &
+while :; do # Switching Wi-Fi or a hotspot in the phone takes the interface down, which ends tcpdump.
+    ip link set wlan0 up 2>/dev/null
+    tcpdump -i wlan0 -e -nn -l -s 256 2>/dev/null | grep --line-buffered -iE "$1"
+    sleep 2
+done &
 printer=$!
 
 cat > /dev/null

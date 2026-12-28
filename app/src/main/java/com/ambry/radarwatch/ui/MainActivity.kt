@@ -65,6 +65,7 @@ import com.ambry.radarwatch.service.RootOps
 import com.ambry.radarwatch.service.ScreenReportReader
 import com.ambry.radarwatch.service.WatchService
 import com.ambry.radarwatch.service.WatchState
+import com.ambry.radarwatch.service.mayScanBluetooth
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.time.LocalDate
@@ -154,6 +155,12 @@ class MainActivity : ComponentActivity() {
 
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) setDashcamAudio(true) else message = tr("Nahrávání zvuku potřebuje přístup k mikrofonu.", "Recording sound needs access to the microphone.")
+    }
+
+    /** Even without the permission the search works over Wi-Fi. */
+    private val nearbyPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        change { radio = true }
+        if (!allowed) message = tr("Bez povolení zařízení v okolí hledám jen přes Wi‑Fi, tělové kamery většinou neuslyším.", "Without the nearby devices permission I search only over Wi‑Fi and will miss most body cameras.")
     }
 
     private val backupTarget = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -317,7 +324,7 @@ class MainActivity : ComponentActivity() {
         setWarnMeters = { change { warnMeters = it } },
         setSpeedingMargin = { change { speedingMargin = it } },
         setScreen = ::setScreen,
-        setRadio = { change { radio = it } },
+        setRadio = ::setRadio,
         setSigns = ::setSigns,
         setDashcam = ::setDashcam,
         setDashcamAudio = ::setDashcamAudio,
@@ -513,6 +520,11 @@ class MainActivity : ComponentActivity() {
         WatchService.start(this)
         if (settings.root) lifecycleScope.launch(Dispatchers.IO) { RootOps.setWatched(true) }
         refresh()
+    }
+
+    private fun setRadio(on: Boolean) {
+        message = null
+        if (on && !mayScanBluetooth()) nearbyPermission.launch(Manifest.permission.BLUETOOTH_SCAN) else change { radio = on }
     }
 
     private fun setSigns(on: Boolean) {

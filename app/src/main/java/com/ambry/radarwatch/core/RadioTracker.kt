@@ -48,6 +48,7 @@ class RadioTracker {
         const val MAKER_QUIET_MS = 60_000L
         const val MIN_GAP_MS = 1_000L
         const val COMPANION_MS = 3 * 60_000L
-        const val FORGET_MS = 10 * 60_000L
+        /** A companion is heard far more often, and equipment passed again on the way back must be told again. */
+        const val FORGET_MS = 3 * 60_000L
     }
 }

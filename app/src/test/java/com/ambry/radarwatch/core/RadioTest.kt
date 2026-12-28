@@ -2,6 +2,7 @@ package com.ambry.radarwatch.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,6 +42,13 @@ class RadioTest {
         assertEquals("met again later", RadioNews.CLOSE, tracker.onSighting("a", -50, 1_300_000))
     }
 
+    @Test
+    fun `equipment passed again on the way back is told again`() {
+        assertEquals(RadioNews.FOUND, tracker.onSighting("a", -80, 0, checked = true))
+        assertNull(tracker.onSighting("a", -80, 5_000, checked = true))
+        assertEquals(RadioNews.FOUND, tracker.onSighting("a", -80, 360_000, checked = true))
+    }
+
     private fun part(type: Int, vararg data: Int) = byteArrayOf((data.size + 1).toByte(), type.toByte()) + data.map { it.toByte() }
 
     private fun text(value: String) = value.map { it.code }.toIntArray()
@@ -63,6 +71,24 @@ class RadioTest {
         assertEquals("Axon", RadioSignatures.matchBroadcast(anyMac, null, part(0x21, *IntArray(16), *text("BWCDEVICE")))?.maker)
         assertEquals("Motorola Solutions", RadioSignatures.matchBroadcast(anyMac, null, part(0xFF, 0xEC, 0x04, 1))?.maker)
         assertFalse(RadioSignatures.isPolice("Motorola Solutions"))
+        assertTrue(RadioSignatures.isCommon("Motorola Solutions"))
+        assertFalse(RadioSignatures.isCommon("Axon"))
+    }
+
+    @Test
+    fun `the text in a service number is sent backwards`() {
+        val flags = part(0x01, 0x06)
+        assertEquals("Axon", RadioSignatures.matchBroadcast(anyMac, null, flags + part(0x21, *text("ECIVEDCWBSUNAJXA"), 1))?.maker)
+        assertEquals("Axon", RadioSignatures.matchBroadcast(anyMac, null, flags + part(0x21, *text("ECIVEDSILOPORTEM"), 1))?.maker)
+    }
+
+    @Test
+    fun `cameras sharing one address are told apart by their serial numbers`() {
+        fun camera(vararg content: Int) = RadioSignatures.matchBroadcast(anyMac, null, part(0x01, 0x06) + part(0x16, 0x6B, 0xFE, *content))
+        assertEquals(Transmitter("Axon", "X705TEST1"), camera(1, 2, *text("X705TEST1")))
+        assertEquals(Transmitter("Axon", "X705TEST2"), camera(1, 2, *text("X705TEST2")))
+        assertEquals("no serial number", Transmitter("Axon", anyMac), camera(1, 2))
+        assertEquals("something else at the end", Transmitter("Axon", anyMac), camera(*text("X705TEST1"), 0))
     }
 
     @Test
@@ -106,6 +132,12 @@ class RadioTest {
         assertNull(RadioSignatures.match("50:FF:99:1A:BC:DE", null))
         assertEquals("TruCAM", RadioSignatures.match("02:00:00:00:00:00", "TruCAM 1234"))
         assertNull(RadioSignatures.match("02:00:00:00:00:00", "Home Wi-Fi"))
+        for (name in listOf("Kramer 5", "Kramer2023", "Framer1")) assertNull(name, RadioSignatures.match("02:00:00:00:00:00", name))
+        for (name in listOf("RAMER 10", "ap_ramer7", "MyGatso")) assertNotNull(name, RadioSignatures.match("02:00:00:00:00:00", name))
+        assertEquals("Axon", RadioSignatures.match("d8:1f:65:12:34:56", null))
+        assertEquals("Jenoptik", RadioSignatures.match("00:50:c2:82:30:01", null))
+        assertEquals("Tattile", RadioSignatures.match("70:b3:d5:0d:60:01", null))
+        assertNull("the neighbouring block", RadioSignatures.match("70:b3:d5:0d:70:01", null))
         assertTrue(RadioSignatures.isPolice("Zepcam"))
         assertFalse(RadioSignatures.isPolice("Simicon"))
     }
@@ -116,6 +148,14 @@ class RadioTest {
         assertEquals("Jenoptik" to "48:e3:c3:01:02:03", RadioSignatures.matchFrame(frame))
         assertEquals(-71, RadioSignatures.frameStrength(frame))
         assertNull(RadioSignatures.frameStrength("no radio header"))
+    }
+
+    @Test
+    fun `devices asking for a network are told apart by its name`() {
+        val request = "BSSID:ff:ff:ff:ff:ff:ff DA:ff:ff:ff:ff:ff:ff SA:02:11:22:33:44:55 Probe Request (AXON-1)"
+        assertEquals("Axon" to "AXON-1", RadioSignatures.matchFrame(request))
+        assertEquals("Axon" to "02:11:22:33:44:55", RadioSignatures.matchFrame("BSSID:02:11:22:33:44:55 DA:ff:ff:ff:ff:ff:ff Beacon (AXON-1)"))
+        assertNull(RadioSignatures.matchFrame("BSSID:ff:ff:ff:ff:ff:ff Probe Request (Home)"))
     }
 
     @Test

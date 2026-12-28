@@ -1,7 +1,9 @@
 package com.ambry.radarwatch.service
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -11,6 +13,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -24,7 +27,7 @@ import java.io.IOException
 import kotlin.concurrent.thread
 
 /** Listens for Wi-Fi and Bluetooth LE transmitters of enforcement equipment while driving. */
-@SuppressLint("MissingPermission") // The service starts this only after checking the permissions.
+@SuppressLint("MissingPermission") // The service runs only with the location permission, the one for Bluetooth is in canHearBluetooth().
 class RadioScanner(private val context: Context, private val onHit: (maker: String, mac: String, rssi: Int?) -> Unit) {
     private val wifi = context.getSystemService(WifiManager::class.java)
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter
@@ -41,6 +44,13 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
 
         override fun onScanFailed(errorCode: Int) {
             Log.w(TAG, "Bluetooth scan failed: $errorCode")
+            if (running) scanBluetooth(BLE_RETRY_MS)
+        }
+    }
+
+    private val bluetoothSwitched = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_ON) scanBluetooth()
         }
     }
 
@@ -61,27 +71,35 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         }
     }
 
-    /** Android quietly slows a long scan down, and Bluetooth may be switched on only during the ride. */
+    /** Android quietly slows a long scan down, so it has to be started again from time to time. */
     private val bleTick = object : Runnable {
         override fun run() {
             stopBle()
-            if (bluetooth?.isEnabled == true) {
+            if (bluetooth != null && context.canHearBluetooth()) {
                 bluetooth.bluetoothLeScanner?.startScan(anyDevice(), farthest(bluetooth), bleCallback)
             }
             handler.postDelayed(this, BLE_PERIOD_MS)
         }
     }
 
-    /** Reports every weak broadcast at once. The coded kind of Bluetooth reaches about four times as far as the usual one. */
+    private fun scanBluetooth(delayMs: Long = 0) {
+        handler.removeCallbacks(bleTick)
+        handler.postDelayed(bleTick, delayMs)
+    }
+
+    /**
+     * Reports every weak broadcast at once. All known equipment sends the usual kind of Bluetooth, so the radio
+     * must not share its time with the coded one for long distances.
+     */
     private fun farthest(adapter: BluetoothAdapter): ScanSettings = ScanSettings.Builder()
         .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
         .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
         .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-        .apply { if (adapter.isLeExtendedAdvertisingSupported) setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED) }
+        .apply { if (adapter.isLeExtendedAdvertisingSupported) setLegacy(false).setPhy(BluetoothDevice.PHY_LE_1M) }
         .build()
 
     private fun stopBle() {
-        if (bluetooth?.isEnabled == true) bluetooth.bluetoothLeScanner?.stopScan(bleCallback)
+        if (context.canHearBluetooth()) bluetooth?.bluetoothLeScanner?.stopScan(bleCallback)
     }
 
     fun start(asRoot: Boolean) {
@@ -89,13 +107,13 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         running = true
         // Older versions have no such command, and nobody would notice that it fails.
         if (asRoot && Build.VERSION.SDK_INT >= 30) rootScanner = RootOps.openWifiScanner()?.also(::readSweeps)
-        Log.i(TAG, "Bluetooth long range: ${bluetooth?.isEnabled == true && bluetooth.isLeCodedPhySupported}")
         ContextCompat.registerReceiver(
             context, wifiReceiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
             ContextCompat.RECEIVER_EXPORTED,
         )
+        ContextCompat.registerReceiver(context, bluetoothSwitched, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
         handler.post(wifiTick)
-        handler.post(bleTick)
+        scanBluetooth()
     }
 
     fun stop() {
@@ -106,17 +124,22 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         rootScanner?.destroy()
         rootScanner = null
         context.unregisterReceiver(wifiReceiver)
+        context.unregisterReceiver(bluetoothSwitched)
         stopBle()
     }
 
     /**
      * Android pauses unfiltered scans while the screen is off, so ask for the data types that
      * practically every device broadcasts: flags, services, names and manufacturer data. The zero mask accepts
-     * any content; a filter with the type alone counts as unfiltered.
+     * any content; a filter with the type alone counts as unfiltered. Before Android 13 any filter in the list is
+     * enough. After it the empty one lets everything through on chips that cannot filter by type.
      */
-    private fun anyDevice(): List<ScanFilter>? =
-        if (Build.VERSION.SDK_INT < 33) null
-        else listOf(0x01, 0x02, 0x03, 0x08, 0x09, 0x16, 0xFF).map { ScanFilter.Builder().setAdvertisingDataTypeWithData(it, byteArrayOf(0), byteArrayOf(0)).build() }
+    private fun anyDevice(): List<ScanFilter> {
+        val everything = ScanFilter.Builder().build()
+        if (Build.VERSION.SDK_INT < 33) return listOf(everything)
+        return listOf(0x01, 0x02, 0x03, 0x08, 0x09, 0x16, 0xFF)
+            .map { ScanFilter.Builder().setAdvertisingDataTypeWithData(it, byteArrayOf(0), byteArrayOf(0)).build() } + everything
+    }
 
     private fun readSweeps(shell: Process) {
         thread(name = "wifi-sweeps") {
@@ -156,5 +179,13 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         const val WIFI_PERIOD_MS = 10_000L
         const val FRESH_US = 8_000_000L
         const val BLE_PERIOD_MS = 5 * 60_000L
+        /** Android allows five starts in half a minute. */
+        const val BLE_RETRY_MS = 30_000L
     }
 }
+
+fun Context.mayScanBluetooth(): Boolean =
+    Build.VERSION.SDK_INT < 31 || ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+
+fun Context.canHearBluetooth(): Boolean =
+    mayScanBluetooth() && getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true

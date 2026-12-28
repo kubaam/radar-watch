@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -176,6 +177,7 @@ class WatchService : LifecycleService() {
     private var lastIncidentAt = -INCIDENT_COOLDOWN_MS
     private var sensingImpacts = false
     private var dashcamProblem: String? = null
+    private var bluetoothChecked = false
 
     @Volatile private var mode = Mode.OFF
     @Volatile private var lastFix: Fix? = null
@@ -273,7 +275,9 @@ class WatchService : LifecycleService() {
         radio = RadioScanner(this) { maker, id, rssi -> worker.post { onRadioHit(maker, id, rssi, checked = true) } }
         monitor = WifiMonitor(
             onHit = { maker, mac, rssi -> worker.post { onRadioHit(maker, mac, rssi, checked = false) } },
-            onUnsupported = { worker.post { settings.monitor = false; event(tr("Čip Wi‑Fi neumí zachytávat veškerý provoz", "The Wi‑Fi chip cannot capture all traffic")) } },
+            onUnsupported = { worker.post { settings.monitor = false; event(tr("Telefon neumí zachytávat veškerou Wi‑Fi", "This phone cannot capture all Wi‑Fi")) } },
+            // As if it had just left a network: normal Wi-Fi gets a while to come back before the next try.
+            onEnded = { worker.post { capturing = false; wifiSeenAt = SystemClock.elapsedRealtime() } },
         )
         limits = RoadLimits(roadsOf(this))
         dashcamStorage = DashcamStorage(this)
@@ -534,6 +538,7 @@ class WatchService : LifecycleService() {
         mode = Mode.PARKED
         lastFix = null
         riding = false
+        bluetoothChecked = false
         lastBearing = null
         locations.removeUpdates(gpsListener)
         sensors.requestTriggerSensor(motionListener, sensor)
@@ -612,7 +617,8 @@ class WatchService : LifecycleService() {
         val jobs = CameraJobs(signsOn, dashcamOn, audio = dashcamOn && settings.dashcamAudio && microphoneTypeGranted)
         val dashcamMinutes = settings.dashcamMinutes
         senseImpacts(dashcamOn)
-        val radioOn = driving && settings.radio && (Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_SCAN))
+        val radioOn = driving && settings.radio
+        if (radioOn && riding) checkBluetooth()
         // Only on a real ride, because the phone loses its normal Wi-Fi connection meanwhile.
         val network = getSystemService(ConnectivityManager::class.java).let { it.getNetworkCapabilities(it.activeNetwork) }
         val onWifi = network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
@@ -632,6 +638,27 @@ class WatchService : LifecycleService() {
         }
         WatchState.flow.update { it.copy(signCameraOn = signsOn, internet = network?.label()) }
         updateScreen()
+    }
+
+    /** Body cameras are heard almost only over Bluetooth. Once a ride root switches it on, or the driver learns that it is off. */
+    private fun checkBluetooth() {
+        if (bluetoothChecked || canHearBluetooth() || getSystemService(BluetoothManager::class.java)?.adapter == null) return
+        bluetoothChecked = true
+        if (!settings.root || !mayScanBluetooth()) return tellBluetoothDeaf()
+        thread { RootOps.switchBluetoothOn() }
+        worker.postDelayed(::tellBluetoothDeaf, BLUETOOTH_START_MS)
+    }
+
+    private fun tellBluetoothDeaf() {
+        if (!riding || !settings.radio || canHearBluetooth()) return
+        val title = tr("Tělové kamery přes Bluetooth neslyším", "Cannot hear body cameras over Bluetooth")
+        val text = if (mayScanBluetooth()) {
+            tr("Bluetooth je vypnutý", "Bluetooth is off")
+        } else {
+            tr("Povolte aplikaci zařízení v okolí", "Allow the app nearby devices")
+        }
+        event("$title. $text")
+        if (settings.level(AlertType.RADIO) != AlertLevel.OFF) popUp(Banner(Banner.Slot.RADIO, title, text))
     }
 
     private fun updateScreen() {
@@ -854,6 +881,7 @@ class WatchService : LifecycleService() {
         val police = RadioSignatures.isPolice(maker)
         val strength = rssi?.let { " $it dBm" }.orEmpty()
         event(tr("Vysílač $maker v dosahu ($id$strength)", "$maker transmitter in range ($id$strength)"))
+        if (news != RadioNews.CLOSE && RadioSignatures.isCommon(maker)) return
         if (police) markPatrolHere()
         val text = when (news) {
             RadioNews.CLOSE -> tr("Technika $maker vysílá hned vedle", "$maker equipment is transmitting right here")
@@ -1111,6 +1139,7 @@ class WatchService : LifecycleService() {
         private const val SIGN_COOLDOWN_MS = 60_000L
         private const val SCREEN_MS = 15_000L
         private const val BANNER_MS = 8_000L
+        private const val BLUETOOTH_START_MS = 10_000L
         private const val JUST_BOOTED_MS = 5 * 60_000L
         const val MAP_METERS = 10_000.0
         private const val INCIDENT_COOLDOWN_MS = 60_000L
