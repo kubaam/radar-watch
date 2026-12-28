@@ -270,10 +270,16 @@ class WatchService : LifecycleService() {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             if (mode == Mode.DRIVING && now - lastFixAt >= BRIDGE_AFTER_MS) {
-                lastFix?.let { fix ->
+                val guess = lastFix?.let { fix ->
                     val time = fix.timeMs + now - lastFixAt
                     roadAhead.continued(fix, time) ?: fix.continuedTo(time)
-                }?.let(::watchCameras)
+                }
+                if (guess != null) watchCameras(guess)
+                else if (lastFix != null && now - lastFixAt > Fix.MAX_OUTAGE_MS) {
+                    // Nobody knows where the car is any more, so the screen must not keep saying what was ahead.
+                    lastFix = null
+                    publish()
+                }
             }
             worker.postDelayed(this, 1_000)
         }
@@ -485,6 +491,7 @@ class WatchService : LifecycleService() {
             WatchState(
                 eventVersion = it.eventVersion + 1,
                 cameraCount = it.cameraCount,
+                camerasCheckedMs = it.camerasCheckedMs,
                 hiddenCount = it.hiddenCount,
             )
         }
@@ -602,7 +609,7 @@ class WatchService : LifecycleService() {
         }
         wakeLock.acquire(WAKELOCK_MS)
         // A phone that the car has just turned on may search for its first position longer than that.
-        val coldStart = lastFix == null && now < COLD_START_MS && plugged()
+        val coldStart = lastFix == null && lastBearing == null && now < COLD_START_MS && plugged()
         if (now - lastMovementAt > PARK_AFTER_MS && !coldStart) {
             enterParked()
             return
@@ -813,7 +820,9 @@ class WatchService : LifecycleService() {
     private fun watchCameras(fix: Fix) {
         val known = loaded + patrols.cameras(System.currentTimeMillis())
         val unwanted = AlertType.entries.filter { settings.level(it) == AlertLevel.OFF }.mapNotNull { it.kind }
-        val ahead = engine.ahead(fix, known.filter { it.kind !in unwanted }, roadAhead)
+        // Too slow for a direction of its own, in a queue or at a red light, the car still faces the same cameras.
+        val aimed = if (fix.bearing == null) fix.copy(bearing = lastBearing) else fix
+        val ahead = engine.ahead(aimed, known.filter { it.kind !in unwanted }, roadAhead)
         engine.onFix(fix, ahead, covered = section::covers)?.let { alert(it, ahead) }
         publish(ahead, hidePrompt.onFix(ahead, fix.timeMs))
     }
@@ -1061,6 +1070,8 @@ class WatchService : LifecycleService() {
             withContext(Dispatchers.IO) {
                 val messages = updater.refresh(country, lastFix?.let { it.lat to it.lon }, force)
                 messages.forEach(::event)
+                val checkedMs = db.lastCheckMs()
+                WatchState.flow.update { it.copy(camerasCheckedMs = checkedMs) }
                 if (messages.isNotEmpty()) worker.post { loadedAt = null }
                 checkData(country)
             }
@@ -1086,8 +1097,9 @@ class WatchService : LifecycleService() {
         Log.i(TAG, text)
         db.log(System.currentTimeMillis(), text)
         val count = db.count()
+        val checkedMs = db.lastCheckMs()
         val hidden = db.hiddenCount()
-        WatchState.flow.update { it.copy(eventVersion = it.eventVersion + 1, cameraCount = count, hiddenCount = hidden) }
+        WatchState.flow.update { it.copy(eventVersion = it.eventVersion + 1, cameraCount = count, camerasCheckedMs = checkedMs, hiddenCount = hidden) }
     }
 
     private fun publish(ahead: List<CameraAhead> = emptyList(), nearby: SpeedCamera? = null) {
@@ -1121,6 +1133,7 @@ class WatchService : LifecycleService() {
             // Rounded so that the notification is not redrawn every second.
             next != null -> Units.distance(next.distance, step = 100).let { tr("${next.camera.kind.label()} za $it", "${next.camera.kind.label()} in $it") }
             state.noData -> tr("Pro tuhle oblast nemám radary", "No cameras stored for this area")
+            AlertType.someCamerasOff(settings::level) -> tr("Jízda, před vámi nic z toho, co máte zapnuté", "Driving, nothing you have switched on ahead")
             else -> tr("Jízda, žádný radar před vámi", "Driving, no camera ahead")
         }
     }

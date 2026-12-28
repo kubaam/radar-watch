@@ -20,6 +20,10 @@ data class CameraAhead(
 fun List<CameraAhead>.mostImportant(speedMps: Double): CameraAhead? =
     find { !it.camera.kind.isTraffic && it.distance <= AlertEngine.leadMeters(speedMps) } ?: firstOrNull()
 
+/** Limit of the first camera, once it is close enough to be warned about; from further away the road has its own. */
+fun List<CameraAhead>.nearLimitKph(speedMps: Double, warnMeters: Int): Int? =
+    find { !it.camera.kind.isTraffic && it.distance <= maxOf(AlertEngine.leadMeters(speedMps), warnMeters.toDouble()) }?.camera?.limitKph
+
 /** Which traffic a camera measures. */
 enum class Measured {
     UNKNOWN, THIS_WAY, BOTH_WAYS;

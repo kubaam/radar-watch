@@ -46,6 +46,7 @@ fun Snapshot.encode(): String = JSONObject().apply {
     put("gpsOff", state.gpsOff)
     put("signCamera", state.signCameraOn)
     put("cameras", state.cameraCount)
+    put("camerasChecked", state.camerasCheckedMs)
     put("hidden", state.hiddenCount)
     put(if (state.nearby?.kind?.isTraffic == true) "trafficNearby" else "nearby", state.nearby?.encode())
     put("groupOnline", state.groupOnline)
@@ -150,6 +151,7 @@ fun decodeSnapshot(line: String): Snapshot {
         gpsOff = json.optBoolean("gpsOff"),
         signCameraOn = json.optBoolean("signCamera"),
         cameraCount = json.optInt("cameras"),
+        camerasCheckedMs = json.optLong("camerasChecked"),
         hiddenCount = json.optionalInt("hidden"),
         nearby = (json.optJSONObject("nearby") ?: json.optJSONObject("trafficNearby"))?.camera(),
         groupOnline = json.optBoolean("groupOnline"),

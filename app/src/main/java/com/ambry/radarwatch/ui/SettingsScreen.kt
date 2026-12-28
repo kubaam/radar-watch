@@ -66,11 +66,12 @@ internal fun SettingsScreen(
 ) {
     val first: @Composable () -> Unit = {
         WarningCard(options, actions)
-        AlertsCard(options, actions)
+        if (link.setsLevels) AlertsCard(options, actions)
+        else if (link.connected) Note(tr("Dash telefon má starší verzi, úrovně varování půjdou nastavit po jeho aktualizaci.", "The dash phone has an older version, warning levels can be set after it updates."))
         LiveCard(options, display, state, sources, link, actions, phone)
         DisplayCard(options, display, actions, phone)
         LayoutCard(display, phone)
-        DashcamCard(options, state, actions)
+        DashcamCard(options, state, link, actions)
     }
     val second: @Composable () -> Unit = {
         SourcesCard(options, state, rootBusy, actions)
@@ -251,7 +252,7 @@ private fun DisplayCard(options: Options, display: Display, actions: Actions, ph
 }
 
 @Composable
-private fun DashcamCard(options: Options, state: WatchState, actions: Actions) = Card("Dashcam") {
+private fun DashcamCard(options: Options, state: WatchState, link: LinkView, actions: Actions) = Card("Dashcam") {
     Option(
         tr("Nahrávat jízdu", "Record rides"),
         when {
@@ -267,7 +268,8 @@ private fun DashcamCard(options: Options, state: WatchState, actions: Actions) =
             DashcamBufferPolicy.ALLOWED_BUFFER_MINUTES.map { it to "$it min" }, options.dashcamMinutes, actions.setDashcamMinutes,
         )
         Option(tr("Nahrávat zvuk", "Record sound"), tr("Mikrofon nahraje i hovor v autě", "The microphone records talking in the car too"), options.dashcamAudio, true, actions.setDashcamAudio)
-        Option(tr("Malé okno s obrazem", "Small live window"), tr("Za jízdy ukáže živý obraz kamery v rohu", "Shows the live camera picture in a corner while driving"), options.dashcamPreview, true, actions.setDashcamPreview)
+        // The picture stays in the phone that records.
+        if (!link.controller) Option(tr("Malé okno s obrazem", "Small live window"), tr("Za jízdy ukáže živý obraz kamery v rohu", "Shows the live camera picture in a corner while driving"), options.dashcamPreview, true, actions.setDashcamPreview)
     }
     if (state.dashcamSavedCount > 0) {
         Text(tr("Uložená videa od zapnutí: ${state.dashcamSavedCount} (Filmy/RadarWatch)", "Videos saved since the start: ${state.dashcamSavedCount} (Movies/RadarWatch)"), color = Muted, fontSize = 14.sp)
@@ -312,7 +314,8 @@ private fun DataCard(options: Options, state: WatchState, link: LinkView, action
             when {
                 state.updating -> tr("Stahuji nová data…", "Downloading new data…")
                 state.cameraCount == 0 -> tr("Načte se po zapnutí hlídání", "Loads when watching starts")
-                else -> tr("${state.cameraCount} míst, obnovuje se každý týden", "${state.cameraCount} places, refreshed every week")
+                state.camerasCheckedMs == 0L -> tr("${state.cameraCount} míst, novější se stáhnou s internetem", "${state.cameraCount} places, newer ones download once online")
+                else -> SimpleDateFormat(tr("d. M. HH:mm", "d MMM HH:mm"), Locale.ENGLISH).format(Date(state.camerasCheckedMs)).let { tr("${state.cameraCount} míst, naposledy ověřeno $it", "${state.cameraCount} places, last checked $it") }
             },
             Modifier.weight(1f),
         )

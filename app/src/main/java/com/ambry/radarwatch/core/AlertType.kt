@@ -29,6 +29,10 @@ enum class AlertType(val tone: Tone, val kind: CameraKind? = null, private val s
 
     companion object {
         fun of(kind: CameraKind): AlertType = entries.first { it.kind == kind }
+
+        /** Then nothing ahead does not mean that there is no camera. */
+        fun someCamerasOff(level: (AlertType) -> AlertLevel): Boolean =
+            entries.any { it.kind?.isTraffic == false && level(it) == AlertLevel.OFF }
     }
 }
 

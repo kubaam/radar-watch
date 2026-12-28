@@ -11,17 +11,21 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -109,7 +113,7 @@ private val DarkMap = MapPalette(
 
 private val LightMap = MapPalette(
     ground = Color(0xFFDDE3E7),
-    roads = listOf(0xFF3E71C4, 0xFF5B88CF, 0xFFF2A93B, 0xFFF6CE7A, 0xFFFFFFFF, 0xFFF6F8F9).map { Color(it) },
+    roads = listOf(0xFF3E71C4, 0xFF5B88CF, 0xFFC97A12, 0xFFB8904A, 0xFF7D8992, 0xFF98A4AC).map { Color(it) },
     label = Color(0xFF20262B),
     line = Color(0xFF6B7780),
     tiles = null,
@@ -139,10 +143,13 @@ private fun now() = SystemClock.uptimeMillis()
 
 /**
  * Map with every known camera around, drawn from the roads in the phone. Two fingers change the scale.
- * [above] and [below] are the heights of what lies over the edges of the map.
+ * [above] and [below] are the heights of what lies over the edges of the map, [pinch] is the scale set by the fingers.
  */
 @Composable
-fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: Display, above: Dp, below: Dp, modifier: Modifier = Modifier) {
+fun RoadMap(
+    fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: Display, pinch: MutableFloatState, above: Dp, below: Dp,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current.applicationContext
     val measurer = rememberTextMeasurer(cacheSize = 64)
     val store = remember { TileStore(context) }
@@ -162,9 +169,8 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
         MapColors.SYSTEM -> if (isSystemInDarkTheme()) DarkMap else LightMap
     }
 
-    var pinch by rememberSaveable { mutableFloatStateOf(1f) }
-    val scaling = rememberTransformableState { zoom, _, _ -> pinch = (pinch / zoom).coerceIn(0.4f, 6f) }
-    val wanted = ((if (display.autoZoom) metersAheadAt(fix.speedKph).toFloat() else 2_000f) * pinch * display.rangePercent / 100)
+    val scaling = rememberTransformableState { zoom, _, _ -> pinch.floatValue = (pinch.floatValue / zoom).coerceIn(0.4f, 6f) }
+    val wanted = ((if (display.autoZoom) metersAheadAt(fix.speedKph).toFloat() else 2_000f) * pinch.floatValue * display.rangePercent / 100)
         .coerceIn(500f, WatchService.MAP_METERS.toFloat())
 
     val motion = remember { MapMotion() }
@@ -213,14 +219,15 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
 
     BoxWithConstraints(
         modifier.background(palette.ground).clipToBounds().transformable(scaling)
-            .semantics { contentDescription = tr("Mapa: ${cameras.size} radarů v okolí, ${ahead.size} ve směru jízdy", "Map: ${cameras.size} cameras around, ${ahead.size} ahead") },
+            .semantics { contentDescription = tr("Mapa. Míst v okolí: ${cameras.size}, ve směru jízdy: ${ahead.size}", "Map. Places around: ${cameras.size}, ahead: ${ahead.size}") },
     ) {
         val density = LocalDensity.current
         val width = constraints.maxWidth.toFloat()
         val height = constraints.maxHeight.toFloat()
         val clear = height - with(density) { below.toPx() }
         val car = Offset(width / 2, if (display.headingUp) clear - with(density) { 44.dp.toPx() } else clear / 2)
-        val visible = car.y - with(density) { above.toPx() }
+        // In a small window the sign takes all the height, and nothing or less would mirror the map.
+        val visible = (car.y - with(density) { above.toPx() }).coerceAtLeast(height * 0.3f)
         val smooth = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
         val matrix = remember { Matrix() }
 
@@ -313,6 +320,8 @@ fun RoadMap(fix: Fix, cameras: List<SpeedCamera>, ahead: Set<String>, display: D
             rotate(if (display.headingUp) 0f else pose.heading.toFloat(), car) { drawCar(car) }
         }
         if (tiled) Box(Modifier.fillMaxSize().padding(bottom = below)) { Attribution() }
+        // The icons of the system are always white, for the dark rest of the app.
+        if (palette === LightMap) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Asphalt.copy(alpha = 0.6f)))
     }
 }
 

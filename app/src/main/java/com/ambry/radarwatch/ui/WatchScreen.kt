@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -93,6 +94,7 @@ import com.ambry.radarwatch.core.isNewer
 import com.ambry.radarwatch.core.detail
 import com.ambry.radarwatch.core.isSameDeviceAs
 import com.ambry.radarwatch.core.mostImportant
+import com.ambry.radarwatch.core.nearLimitKph
 import com.ambry.radarwatch.core.Units
 import com.ambry.radarwatch.core.tr
 import com.ambry.radarwatch.service.DashcamPreview
@@ -120,6 +122,9 @@ data class LinkView(
 
     /** Up to 1.5.0 the dash phone would ignore it without a word. */
     val reportsTraffic: Boolean get() = !controller || isNewer(version ?: "0", "1.5.0")
+
+    /** Up to 1.7.2 the dash phone had only switches and does not know levels. */
+    val setsLevels: Boolean get() = !controller || isNewer(version ?: "0", "1.7.2")
 }
 
 class Actions(
@@ -190,6 +195,10 @@ fun WatchScreen(
     val state by WatchState.flow.collectAsStateWithLifecycle()
     val events by produceState(emptyList<Pair<Long, String>>(), state.eventVersion) { value = loadEvents() }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    // The map stays where the car was parked instead of disappearing. Both also outlast a visit to the settings.
+    var lastFix by remember { mutableStateOf<Fix?>(null) }
+    SideEffect { state.fix?.let { lastFix = it } }
+    val pinch = rememberSaveable { mutableFloatStateOf(1f) }
 
     // Without sound the picture is all the driver has, so the screen must not go dark.
     val view = LocalView.current
@@ -202,7 +211,7 @@ fun WatchScreen(
                 SettingsScreen(options, display, state, message, rootBusy, sources, link, version, update, events, actions, phone) { settingsOpen = false }
                 Banners(state.banners, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp))
             } else {
-                DriveScreen(options, display, state, message, link, update, actions, phone) { settingsOpen = true }
+                DriveScreen(options, display, state, lastFix, pinch, message, link, update, actions, phone) { settingsOpen = true }
             }
         }
     }
@@ -210,12 +219,9 @@ fun WatchScreen(
 
 @Composable
 private fun DriveScreen(
-    options: Options, display: Display, state: WatchState, message: String?, link: LinkView, update: UpdateState,
-    actions: Actions, phone: PhoneActions, openSettings: () -> Unit,
+    options: Options, display: Display, state: WatchState, lastFix: Fix?, pinch: MutableFloatState, message: String?, link: LinkView,
+    update: UpdateState, actions: Actions, phone: PhoneActions, openSettings: () -> Unit,
 ) {
-    // The map stays where the car was parked instead of disappearing.
-    var lastFix by remember { mutableStateOf<Fix?>(null) }
-    SideEffect { state.fix?.let { lastFix = it } }
     val fix = state.fix ?: lastFix?.copy(speedMps = 0.0)
     val ahead = remember(state.around, state.ahead) {
         state.around.filter { shown -> state.ahead.any { shown.isSameDeviceAs(it.camera) } }.map { it.id }.toSet()
@@ -225,7 +231,6 @@ private fun DriveScreen(
     // More would not fit across the screen.
     val scale = minOf(display.panelPercent / 100f, LocalConfiguration.current.screenWidthDp / PORTRAIT_WIDTH)
     val notes: @Composable () -> Unit = {
-        if (link.controller && !link.connected) Note(tr("Dash telefon není v dosahu.", "The dash phone is out of range."))
         state.legalWarning?.let { Note(it) }
         message?.let { Note(it) }
         update.ready?.let { ready ->
@@ -252,10 +257,10 @@ private fun DriveScreen(
                 // A wide panel on a low screen would not fit if everything grew with it.
                 Scaled(minOf(percent / 100, height / PANEL_HEIGHT)) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SignBoard(state, display.details, compact = true)
+                        SignBoard(options, state, link, display.details, compact = true)
                         notes()
                     }
-                    Speed(state, openSettings, compact = true)
+                    Speed(options, state, openSettings, compact = true)
                     DriveButtons(options, state, link, actions, display.reportButtons, compact = true)
                 }
             }
@@ -263,7 +268,7 @@ private fun DriveScreen(
         val map: @Composable RowScope.() -> Unit = {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 var cards by remember { mutableStateOf(0) }
-                MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = 24.dp, below = 0.dp)
+                MapOrRoad(fix, state, ahead, display, pinch, Modifier.fillMaxSize(), above = 24.dp, below = 0.dp)
                 DashcamWindow(state, showCamera, display, phone, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)).padding(top = with(LocalDensity.current) { cards.toDp() }))
                 Column(
                     Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing.only(mapSide + WindowInsetsSides.Vertical)).padding(10.dp),
@@ -291,10 +296,10 @@ private fun DriveScreen(
         var cards by remember { mutableStateOf(0) }
         Box(Modifier.fillMaxSize()) {
             val below = with(LocalDensity.current) { panel.toDp() }
-            MapOrRoad(fix, state, ahead, display, Modifier.fillMaxSize(), above = SIGN_HEIGHT * scale, below = below)
+            MapOrRoad(fix, state, ahead, display, pinch, Modifier.fillMaxSize(), above = SIGN_HEIGHT * scale, below = below)
             DashcamWindow(state, showCamera, display, phone, safe.padding(top = SIGN_HEIGHT * scale - 24.dp + with(LocalDensity.current) { cards.toDp() }, bottom = below))
             Column(safe.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Scaled(scale) { SignBoard(state, display.details) }
+                Scaled(scale) { SignBoard(options, state, link, display.details) }
                 Banners(state.banners, Modifier.onSizeChanged { cards = it.height })
                 AbsentButton(state, actions)
                 notes()
@@ -306,7 +311,7 @@ private fun DriveScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Scaled(scale) {
-                    Speed(state, openSettings)
+                    Speed(options, state, openSettings)
                     DriveButtons(options, state, link, actions, display.reportButtons)
                 }
             }
@@ -435,9 +440,9 @@ private fun DashcamWindow(state: WatchState, show: Boolean, display: Display, ph
 
 @Composable
 private fun MapOrRoad(
-    fix: Fix?, state: WatchState, ahead: Set<String>, display: Display, modifier: Modifier, above: Dp, below: Dp,
+    fix: Fix?, state: WatchState, ahead: Set<String>, display: Display, pinch: MutableFloatState, modifier: Modifier, above: Dp, below: Dp,
 ) {
-    if (fix != null) RoadMap(fix, state.around, ahead, display, above, below, modifier) else Box(modifier.background(Verge))
+    if (fix != null) RoadMap(fix, state.around, ahead, display, pinch, above, below, modifier) else Box(modifier.background(Verge))
 }
 
 private fun isSpeeding(state: WatchState, limit: Int?): Boolean {
@@ -445,28 +450,35 @@ private fun isSpeeding(state: WatchState, limit: Int?): Boolean {
     return limit != null && speed.roundToInt() > limit + AlertEngine.TOLERANCE_KPH
 }
 
-private fun currentLimit(state: WatchState): Int? =
-    if (state.mode != Mode.DRIVING) null else state.sectionLimitKph ?: state.ahead.find { !it.camera.kind.isTraffic }?.camera?.limitKph ?: state.roadLimitKph
+private fun currentLimit(options: Options, state: WatchState): Int? {
+    val fix = state.fix.takeIf { state.mode == Mode.DRIVING } ?: return null
+    return state.sectionLimitKph ?: state.ahead.nearLimitKph(fix.speedMps, options.warnMeters) ?: state.roadLimitKph
+}
 
 /** The answer to "what is ahead of me", drawn as a blue information sign that turns red when speeding. */
 @Composable
-private fun SignBoard(state: WatchState, details: Boolean, compact: Boolean = false) {
+private fun SignBoard(options: Options, state: WatchState, link: LinkView, details: Boolean, compact: Boolean = false) {
     val next = state.ahead.mostImportant(state.fix?.speedMps ?: 0.0)
     val section = state.inSection
     val (big, small) = when {
+        link.controller && !link.connected ->
+            tr("Nespojeno", "Not connected") to tr("Dash telefon není v dosahu, na jeho hlídání to nemá vliv", "The dash phone is out of range, its watching is not affected")
         state.mode == Mode.OFF -> tr("Vypnuto", "Off") to tr("Radary se nehlídají", "Cameras are not watched")
         state.gpsOff -> tr("Bez polohy", "No location") to tr("Poloha je v telefonu vypnutá, radary nehlídám", "Location is off in the phone, not watching cameras")
         state.mode == Mode.PARKED -> tr("Stojíte", "Parked") to tr("Probudím se, až se rozjedete", "I wake up when you drive off")
         state.fix == null -> tr("Hledám GPS", "Searching for GPS") to tr("Pod širým nebem to trvá do minuty", "Takes up to a minute under the open sky")
         next != null -> Units.distance(next.distance) to next.camera.kind.label()
-        section -> tr("Měřený úsek", "Measured section") to tr("Radar měří celou cestu do konce úseku", "Speed is measured all the way to its end")
+        section -> CameraKind.SECTION.label() to tr("Radar měří celou cestu do konce úseku", "Speed is measured all the way to its end")
         state.noData -> tr("Bez dat", "No data") to tr("Pro tuhle oblast nemám radary, stáhnou se s internetem", "No cameras stored for this area, they download once online")
-        else -> tr("Volno", "All clear") to Units.distance(2_000.0).replace("2000 m", "2 km").let { tr("Do $it žádný známý radar", "No known camera within $it") }
+        else -> tr("Volno", "All clear") to Units.distance(2_000.0).replace("2000 m", "2 km").let {
+            if (AlertType.someCamerasOff(options::level)) tr("Do $it nic z toho, co máte zapnuté", "Nothing you have switched on within $it")
+            else tr("Do $it žádný známý radar", "No known camera within $it")
+        }
     }
     val warning = state.mode == Mode.DRIVING && state.fix != null && (section || next != null)
     val color by animateColorAsState(
         when {
-            warning && isSpeeding(state, currentLimit(state)) -> SignRed
+            warning && isSpeeding(state, currentLimit(options, state)) -> SignRed
             warning -> SignBlue
             else -> Verge
         },
@@ -497,17 +509,19 @@ private fun SignBoard(state: WatchState, details: Boolean, compact: Boolean = fa
 }
 
 @Composable
-private fun Speed(state: WatchState, openSettings: () -> Unit, compact: Boolean = false) {
-    val limit = currentLimit(state)
+private fun Speed(options: Options, state: WatchState, openSettings: () -> Unit, compact: Boolean = false) {
+    val limit = currentLimit(options, state)
     val speedKph = state.fix?.speedKph ?: 0.0
     val speed = Units.speed(speedKph)
+    // Without GPS the car may still be moving, so a zero would be a lie.
+    val unknown = state.mode == Mode.DRIVING && state.fix == null
     val color by animateColorAsState(if (limit != null && speedKph.roundToInt() > limit + AlertEngine.TOLERANCE_KPH) AlarmText else SignWhite, label = "speed")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = tr("Rychlost $speed ${Units.speed}", "Speed $speed ${Units.speed}") },
+            Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = if (unknown) tr("Rychlost neznám", "Speed unknown") else tr("Rychlost $speed ${Units.speed}", "Speed $speed ${Units.speed}") },
             verticalAlignment = Alignment.Bottom,
         ) {
-            Text("$speed", color = color, fontSize = (if (compact) { if (speed > 99) 42 else 50 } else if (speed > 99) 58 else 68).sp, lineHeight = (if (compact) 52 else 68).sp, fontWeight = FontWeight.Bold)
+            Text(if (unknown) "–" else "$speed", color = color, fontSize = (if (compact) { if (speed > 99) 42 else 50 } else if (speed > 99) 58 else 68).sp, lineHeight = (if (compact) 52 else 68).sp, fontWeight = FontWeight.Bold)
             Text(" ${Units.speed}", Modifier.padding(bottom = if (compact) 8.dp else 10.dp), Muted, (if (compact) 13 else 17).sp, maxLines = 1, softWrap = false)
         }
         if (limit != null) {
@@ -529,8 +543,10 @@ private fun DriveButtons(options: Options, state: WatchState, link: LinkView, ac
         delay(8_000)
         choosing = false
     }
+    // A command to a phone out of range would be lost.
+    val reachable = !link.controller || link.connected
     if (!options.watching) {
-        BigButton(tr("Zapnout hlídání", "Start watching"), SignBlue, size.fillMaxWidth(), true, onClick = actions.toggleWatching)
+        BigButton(tr("Zapnout hlídání", "Start watching"), SignBlue, size.fillMaxWidth(), reachable, onClick = actions.toggleWatching)
         return
     }
     var traffic by remember { mutableStateOf(false) }
@@ -565,7 +581,7 @@ private fun DriveButtons(options: Options, state: WatchState, link: LinkView, ac
                 if (minutes.size > 1 && link.savesMinutes) choosing = true else actions.saveDashcamClip(null)
             }
         } else {
-            BigButton(tr("Vypnout", "Turn off"), Verge, size.weight(1f), true, onClick = actions.toggleWatching)
+            BigButton(tr("Vypnout", "Turn off"), Verge, size.weight(1f), reachable, onClick = actions.toggleWatching)
         }
         if (reports && link.reportsTraffic) FilledIconButton(
             { traffic = true }, Modifier.size(if (compact) 48.dp else 60.dp), state.fix != null, RoundedCornerShape(16.dp),

@@ -80,7 +80,7 @@ data class Fix(
         )
     }
 
-    private companion object {
+    companion object {
         const val MAX_OUTAGE_MS = 30_000L
     }
 }

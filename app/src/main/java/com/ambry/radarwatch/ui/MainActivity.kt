@@ -30,6 +30,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -229,6 +230,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val update by AppUpdater.flow.collectAsStateWithLifecycle()
             val link by LinkState.flow.collectAsStateWithLifecycle()
+            // It lies over the map. Only time in front counts, so it can still be read after a visit to Android settings.
+            LaunchedEffect(message) {
+                if (message != null) repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    delay(20_000)
+                    message = null
+                }
+            }
             WatchScreen(
                 options = if (controller) link.options else options,
                 display = display,
