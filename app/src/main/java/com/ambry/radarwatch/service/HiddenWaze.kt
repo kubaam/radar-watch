@@ -3,14 +3,9 @@ package com.ambry.radarwatch.service
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.Context
-import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
-import android.media.ImageReader
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
@@ -22,11 +17,13 @@ import java.util.concurrent.Executors
  * never sees it. Only root may open another app there.
  */
 class HiddenWaze(private val context: Context) {
-    private class Screen(val display: VirtualDisplay, val pictures: ImageReader)
+    private class Screen(val id: Int, val close: () -> Unit)
 
     private val settings = Settings(context)
-    private var screen: Screen? = null
-    private var checkedAt = 0L
+    private val displays = context.getSystemService(DisplayManager::class.java)
+    @Volatile private var screen: Screen? = null
+    @Volatile private var opening = false
+    @Volatile private var checkedAt = 0L
 
     /** Only for the shell. */
     @Volatile private var driversOwn = false
@@ -38,23 +35,46 @@ class HiddenWaze(private val context: Context) {
     fun run(wanted: Boolean, soon: Boolean = false) {
         val open = screen
         when {
-            !wanted && open == null -> shell.execute {
+            !wanted && open == null && !opening -> shell.execute {
                 unmute() // The app may have died during a drive.
                 driversOwn = soon && (driversOwn || isInFront())
             }
             !wanted -> close()
-            open == null -> open()
-            SystemClock.elapsedRealtime() - checkedAt > CHECK_MS -> launch(open.display.display.displayId)
+            open == null -> if (!opening) open()
+            displays.getDisplay(open.id) == null -> close() // Its process has died, the next call makes a new one.
+            SystemClock.elapsedRealtime() - checkedAt > CHECK_MS -> launch(open.id)
         }
     }
 
-    @SuppressLint("WrongConstant") // Because of DESTROY_CONTENT_ON_REMOVAL.
     private fun open() {
         if (component() == null) return
-        val pictures = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2)
-        // Nobody looks at the pictures, but Waze would stop drawing if they were not taken away.
-        pictures.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, Handler(Looper.getMainLooper()))
-        val displays = context.getSystemService(DisplayManager::class.java)
+        opening = true
+        shell.execute {
+            val new = trustedScreen() ?: ownScreen()
+            screen = new
+            displayId = new?.id
+            opening = false
+            if (new != null) launch(new.id)
+        }
+    }
+
+    private fun trustedScreen(): Screen? {
+        // One that is just going away may still be listed.
+        val name = "$NAME ${SystemClock.elapsedRealtime()}"
+        if (RootOps.startHiddenDisplay(context.packageCodePath, name)) {
+            repeat(DISPLAY_TRIES) {
+                displays.displays.find { it.name == name }?.let { return Screen(it.displayId) { RootOps.stopHiddenDisplay() } }
+                SystemClock.sleep(DISPLAY_PAUSE_MS)
+            }
+        }
+        Log.w(TAG, "No trusted display, Waze may show up for a moment when it starts")
+        RootOps.stopHiddenDisplay()
+        return null
+    }
+
+    @SuppressLint("WrongConstant") // Because of DESTROY_CONTENT_ON_REMOVAL.
+    private fun ownScreen(): Screen? {
+        val pictures = HiddenDisplay.drain(WIDTH, HEIGHT)
         val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             displays.createVirtualDisplay(
                 VirtualDisplayConfig.Builder(NAME, WIDTH, HEIGHT, DENSITY).setSurface(pictures.surface).setFlags(FLAGS)
@@ -65,11 +85,12 @@ class HiddenWaze(private val context: Context) {
         }
         if (display == null) {
             pictures.close()
-            return
+            return null
         }
-        screen = Screen(display, pictures)
-        displayId = display.display.displayId
-        launch(display.display.displayId)
+        return Screen(display.display.displayId) {
+            display.release()
+            pictures.close()
+        }
     }
 
     private fun component() = context.packageManager.getLaunchIntentForPackage(PACKAGE)?.component
@@ -93,16 +114,16 @@ class HiddenWaze(private val context: Context) {
     }
 
     private fun close() {
-        val old = screen ?: return
-        screen = null
         displayId = null
         shell.execute {
+            val old = screen ?: return@execute
+            screen = null
+            displayId = null
             // First, or Android would move it to the driver's screen. One that the driver has opened there goes on.
             if (!RootOps.isOpen(PACKAGE, Display.DEFAULT_DISPLAY)) RootOps.stopApp(PACKAGE)
             unmute()
             driversOwn = false
-            old.display.release()
-            old.pictures.close()
+            old.close()
         }
     }
 
@@ -126,10 +147,14 @@ class HiddenWaze(private val context: Context) {
         // On its side: upright, Waze unfolds its list of places and shows no warnings.
         const val WIDTH = 960
         const val HEIGHT = 540
-        private const val DENSITY = 200
+        const val DENSITY = 200
         /** Longer than Waze needs to start. */
         private const val CHECK_MS = 25_000L
         private const val NAME = "Radar Watch"
+
+        /** The process of the display needs a second or two, more on a phone that has just started. */
+        private const val DISPLAY_TRIES = 80
+        private const val DISPLAY_PAUSE_MS = 100L
 
         /** Warnings stay for seconds, so more would only heat the phone. */
         private const val PICTURES_PER_SECOND = 10f

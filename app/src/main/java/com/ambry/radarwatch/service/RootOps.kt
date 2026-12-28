@@ -22,6 +22,8 @@ object RootOps {
     private const val ASK_PAUSE_MS = 20L
     /** Start of an awk rule that remembers in d the display of the tasks listed below. */
     private const val STACK_DISPLAY = "/^RootTask|^Stack/ { d = \$0; sub(/.*displayId=/, \"\", d); sub(/ .*/, \"\", d)"
+    private const val HIDDEN_DISPLAY = "com.ambry.radarwatch.service.HiddenDisplay"
+    private val SAFE_PATH = Regex("[A-Za-z0-9_.~=/+-]+")
     private val SAFE_COMPONENT = Regex("[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")
 
     /**
@@ -114,9 +116,21 @@ object RootOps {
         val back = "end=\$((SECONDS + 10))\nwhile [ \$SECONDS -lt \$end ]; do\n" +
             "id=\$(am stack list | awk '$STACK_DISPLAY; id = \$2; sub(/id=/, \"\", id) } " +
             "/ ${activity.packageName}\\/.*topActivity=/ { if (d == ${Display.DEFAULT_DISPLAY}) print id }')\n" +
-            "[ -n \"\$id\" ] && am display move-stack \$id $display\ndone"
+            "[ -n \"\$id\" ] && am display move-stack \$id $display\nsleep 0.2\ndone"
         return ask((if (unlock) "wm dismiss-keyguard\n" else "") + "$start\n$back\n$start")
     }
+
+    /** Starts [HiddenDisplay] from the [apk] of this app. It ends with the app at the latest. The [name] must need no quoting. */
+    fun startHiddenDisplay(apk: String, name: String): Boolean {
+        if (!SAFE_PATH.matches(apk)) return false
+        return ask(
+            "pkill -f $HIDDEN_DISPLAY\n(\n" +
+                "CLASSPATH='$apk' app_process /system/bin $HIDDEN_DISPLAY '$name' &\n" +
+                "while [ -d /proc/${android.os.Process.myPid()} ] && kill -0 \$!; do sleep 3; done\nkill \$!\n) &\ntrue",
+        )
+    }
+
+    fun stopHiddenDisplay(): Boolean = ask("pkill -f $HIDDEN_DISPLAY")
 
     fun pressBack(display: Int): Boolean = ask("input -d $display keyevent 4")
 
