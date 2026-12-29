@@ -299,7 +299,7 @@ private fun SourcesCard(options: Options, state: WatchState, rootBusy: Boolean, 
         options.root, !rootBusy, actions.setRoot,
     )
     if (options.root) Option(
-        tr("Zachytávat veškerou Wi‑Fi", "Capture all Wi‑Fi"), tr("Spustí se, jen když telefon není na Wi‑Fi ani hotspotu. Vedle ní funguje internet přes Bluetooth.", "Starts only when the phone is on no Wi‑Fi or hotspot. Internet over Bluetooth works alongside."),
+        tr("Zachytávat veškerou Wi‑Fi", "Capture all Wi‑Fi"), tr("S USB Wi‑Fi adaptérem běží i na hotspotu. Vestavěný čip zabere celý, takže jen bez Wi‑Fi a hotspotu. Na hotspotu jinak běží běžné hledání.", "With a USB Wi‑Fi adapter it runs on a hotspot too. It takes the whole built‑in chip, so without one only off Wi‑Fi and hotspots, where the usual search runs instead."),
         options.monitor && options.radio, options.radio, actions.setMonitor,
     )
 }

@@ -16,7 +16,6 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Handler
@@ -261,8 +260,7 @@ class LinkService : Service() {
             }
         }
         if (!connected && controller) WatchState.flow.value = WatchState()
-        // While capturing, the monitor script owns the Wi-Fi switch and turns it back on itself.
-        if (connected && !controller && settings.root && !settings.monitor) RootOps.switchWifiOn()
+        if (connected && !controller && settings.root) RootOps.switchWifiOn()
     }
 
     /** Routines of Samsung phones can react to these two texts and switch the hotspot. */
@@ -391,14 +389,10 @@ class LinkService : Service() {
         /** The hotspot of the other phone, or any Wi-Fi that both phones are on. Works also when it has no internet. */
         private fun callOverWifi(code: LinkCode): Wire {
             val connectivity = getSystemService(ConnectivityManager::class.java)
-            @Suppress("DEPRECATION") // The replacement reports changes, while the question here is what there is now.
-            val networks = connectivity.allNetworks.filter {
-                connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            }
+            val networks = wifiNetworks()
             if (networks.isEmpty()) {
-                // While capturing, the monitor script owns the Wi-Fi switch.
                 val wifi = applicationContext.getSystemService(WifiManager::class.java)
-                if (settings.root && !settings.monitor && !wifi.isWifiEnabled) RootOps.switchWifiOn()
+                if (settings.root && !wifi.isWifiEnabled) RootOps.switchWifiOn()
                 throw IOException("No Wi-Fi")
             }
             var failure = IOException("No Wi-Fi")

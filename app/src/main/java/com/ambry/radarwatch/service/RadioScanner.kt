@@ -14,6 +14,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -23,6 +26,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ambry.radarwatch.core.NearbyRadios
 import com.ambry.radarwatch.core.RadioSignatures
+import com.ambry.radarwatch.core.SweepPlan
 import com.ambry.radarwatch.core.SweepReader
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -74,7 +78,14 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
     private val wifiTick = object : Runnable {
         @Suppress("DEPRECATION") // No replacement exists; Android just limits how often it works.
         override fun run() {
-            if (!scanAsRoot(full = ticks++ % SWEEPS == 0)) wifi.startScan()
+            val tick = ticks++
+            val what = when {
+                context.wifiNetworks().isNotEmpty() -> SweepPlan.connected(tick).joinToString(" ")
+                tick % SWEEPS == 0 -> "full"
+                else -> "near"
+            }
+            // Calling out gets answers from more networks nearby, listening catches those too far away to hear this phone.
+            if (!scanAsRoot(if (what != "full" && tick % 2 == 1) "$what passive" else what)) wifi.startScan()
             handler.postDelayed(this, if (rootScanner != null) ROOT_PERIOD_MS else WIFI_PERIOD_MS)
         }
     }
@@ -94,7 +105,7 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
     private val healthTick = object : Runnable {
         override fun run() {
             val bluetoothOn = context.canHearBluetooth()
-            DebugLog.add("Radio: Bluetooth ${if (bluetoothOn) "on" else "OFF"}, $broadcasts broadcasts, ${networks.getAndSet(0)} networks seen in a minute, root scan ${rootScanner != null}")
+            DebugLog.add("Radio: Bluetooth ${if (bluetoothOn) "on" else "OFF"}, $broadcasts broadcasts, ${networks.getAndSet(0)} networks seen in a minute, root scan ${rootScanner != null}, on Wi-Fi ${context.wifiNetworks().isNotEmpty()}")
             if (bluetoothOn && broadcasts == 0) scanBluetooth()
             broadcasts = 0
             handler.postDelayed(this, HEALTH_MS)
@@ -180,11 +191,11 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         }
     }
 
-    /** A [full] scan covers all channels and goes to the list of the system, a quick sweep comes to [readSweeps]. */
-    private fun scanAsRoot(full: Boolean): Boolean {
+    /** [what] is explained at [RootOps.openWifiScanner]. A full scan goes to the list of the system, a quick sweep comes to [readSweeps]. */
+    private fun scanAsRoot(what: String): Boolean {
         val shell = rootScanner ?: return false
         return try {
-            shell.outputStream.write((if (full) "full\n" else "near\n").toByteArray())
+            shell.outputStream.write("$what\n".toByteArray())
             shell.outputStream.flush()
             true
         } catch (e: IOException) {
@@ -204,7 +215,7 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         const val TAG = "RadarWatch"
         /** Root is not held back by the system. */
         const val ROOT_PERIOD_MS = 2_000L
-        /** Every so many quick sweeps comes a full scan, which takes about four seconds and the hotspot suffers from it. */
+        /** Off any network every so many sweeps comes a full scan, which takes about four seconds and also finds the hotspot. */
         const val SWEEPS = 5
         const val WIFI_PERIOD_MS = 10_000L
         const val FRESH_US = 8_000_000L
@@ -214,6 +225,12 @@ class RadioScanner(private val context: Context, private val onHit: (maker: Stri
         const val HEALTH_MS = 60_000L
         const val UNKNOWN_DBM = -100
     }
+}
+
+/** Also a hotspot without internet, which Android does not make the active network. */
+@Suppress("DEPRECATION") // The replacement reports changes, while the question here is what there is now.
+fun Context.wifiNetworks(): List<Network> = getSystemService(ConnectivityManager::class.java).run {
+    allNetworks.filter { getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
 }
 
 fun Context.mayScanBluetooth(): Boolean =

@@ -26,6 +26,10 @@ class LiveMapTest {
         // Linked over the hotspot: capturing would cut that link off, so it gets longer to appear.
         assertFalse(mayCaptureWifi(running = false, onWifi = false, ridingMs = 299_000, hotspotNear = false, linkedOverWifi = true))
         assertTrue(mayCaptureWifi(running = false, onWifi = false, ridingMs = 300_000, hotspotNear = false, linkedOverWifi = true))
+        // A capturing phone cannot notice the hotspot, so with a linked phone it has to let go now and then.
+        assertTrue(mayCaptureWifi(running = true, onWifi = false, ridingMs = 0, hotspotNear = false, linkedOverWifi = true, capturedMs = 119_000))
+        assertFalse(mayCaptureWifi(running = true, onWifi = false, ridingMs = 0, hotspotNear = false, linkedOverWifi = true, capturedMs = 120_000))
+        assertTrue(mayCaptureWifi(running = true, onWifi = false, ridingMs = 0, hotspotNear = false, capturedMs = 3_600_000))
     }
 
     @Test
