@@ -5,11 +5,13 @@ import com.ambry.radarwatch.core.RadioSignatures
 import java.io.IOException
 import kotlin.concurrent.thread
 
-/** Listens to all Wi-Fi frames in the air through monitor.sh. [start] and [stop] never block. [onEnded] comes only when it stops by itself. */
+/** Listens to all Wi-Fi frames in the air through the script that [open] starts. [onReady] tells whether it hears right now. [start] and [stop] never block. [onEnded] comes only when it stops by itself. */
 class WifiMonitor(
+    private val open: (pattern: String) -> Process?,
     private val onHit: (maker: String, mac: String, rssi: Int?) -> Unit,
     private val onUnsupported: () -> Unit,
     private val onEnded: () -> Unit,
+    private val onReady: (Boolean) -> Unit = {},
 ) {
     @Volatile private var process: Process? = null
     @Volatile private var wanted = false
@@ -20,17 +22,19 @@ class WifiMonitor(
         if (wanted) return
         wanted = true
         thread(name = "wifi-monitor") {
-            val shell = RootOps.openWifiMonitor(RadioSignatures.framePattern) ?: return@thread onEnd(null)
+            val shell = open(RadioSignatures.framePattern) ?: return@thread onEnd(null)
             process = shell
             if (!wanted) end(shell)
             try {
                 shell.inputStream.bufferedReader().forEachLine { line ->
-                    if (line == "READY" || line == "UNSUPPORTED" || line == "BUSY") DebugLog.add("Wi-Fi capture: $line")
+                    if (line in STATES || line.startsWith("# ")) DebugLog.add("Wi-Fi capture: $line")
                     when (line) {
                         "READY" -> {
                             refusals = 0
                             Log.i(TAG, "Wi-Fi monitor running")
+                            onReady(true)
                         }
+                        "LOST" -> onReady(false)
                         "UNSUPPORTED" -> onUnsupported()
                         // The driver may only have been busy, but a chip that refuses every time cannot do it.
                         "BUSY" -> if (++refusals >= MAX_REFUSALS) onUnsupported()
@@ -76,5 +80,6 @@ class WifiMonitor(
     private companion object {
         const val TAG = "RadarWatch"
         const val MAX_REFUSALS = 3
+        val STATES = setOf("READY", "LOST", "UNSUPPORTED", "BUSY")
     }
 }

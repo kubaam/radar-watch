@@ -11,10 +11,10 @@ class RadioTest {
     private val tracker = RadioTracker()
 
     @Test
-    fun `one weak sighting is not enough`() {
+    fun `one captured frame is not enough, the second counts at once`() {
         assertNull(tracker.onSighting("a", -88, 0))
-        assertNull("the same scan again", tracker.onSighting("a", -88, 200))
-        assertEquals(RadioNews.FOUND, tracker.onSighting("a", -85, 5_000))
+        assertNull("another garbled address", tracker.onSighting("b", -88, 50))
+        assertEquals("a passing car is heard for a moment only", RadioNews.FOUND, tracker.onSighting("a", -88, 100))
         assertNull(tracker.onSighting("a", -80, 10_000))
     }
 

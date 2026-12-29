@@ -131,7 +131,11 @@ V nastavení jde zvolit zobrazení na výšku nebo na šířku, světlá mapa ne
 
 Radary z databáze, dashcam i čtení cedulí fungují bez internetu. Pro podklad mapy a aktualizace stačí hotspot z jiného telefonu: připojte ho jednou, potom se telefon připojuje sám.
 
-Monitor mód zabere celý Wi‑Fi čip, takže s Wi‑Fi hotspotem současně běžet nemůže. Hotspot má přednost: monitor mód se spustí, až když je telefon za jízdy minutu bez Wi‑Fi (s telefonem propojeným přes hotspot 5 minut), a běží do zaparkování. Kdo chce obojí naráz, sdílí internet z hlavního telefonu přes Bluetooth.
+Monitor mód zabere celý Wi‑Fi čip, takže s Wi‑Fi hotspotem současně běžet nemůže. Hotspot má přednost: monitor mód se spustí, až když je telefon za jízdy minutu bez Wi‑Fi, a běží do zaparkování. S telefonem propojeným přes hotspot čeká 5 minut a po každých 2 minutách Wi‑Fi zase na 5 minut pustí, aby se dash telefon mohl k hotspotu vrátit.
+
+S druhým Wi‑Fi čipem, tedy USB adaptérem přes OTG, běží monitor mód na něm a vestavěný čip zůstane na hotspotu. Aplikace ho najde sama, jádro telefonu ale musí mít jeho ovladač s monitor módem. Rozhraní `wlan1` bez adaptéru patří stejnému čipu jako `wlan0` a nic navíc neslyší. Do ladicího záznamu se vypíše, které rozhraní patří kterému čipu. S adaptérem to zatím není vyzkoušené.
+
+Běžné hledání Wi‑Fi běží i na hotspotu. S rootem po malých skupinách kanálů, takže spojení nepřeruší: tři nejdůležitější kanály každé 2 s, všechny ostatní postupně do 22 s. Na rozdíl od monitor módu slyší jen zařízení, která vysílají vlastní síť. Kdo chce monitor mód a internet naráz, sdílí internet z hlavního telefonu přes Bluetooth.
 
 ### S rootem (Magisk)
 
@@ -139,7 +143,7 @@ Přepínač „Využít root“:
 
 - nainstaluje hlídací skript `/data/adb/service.d/radar-watch.sh`, který aplikaci do 30 s oživí i po vynuceném ukončení,
 - udělí oprávnění a výjimku z úspory baterie,
-- hledá Wi‑Fi každých 5 s, připojený k hotspotu každých 10 s (bez rootu Android dovolí 4 hledání za 2 minuty),
+- hledá Wi‑Fi každé 2 s, i když je telefon připojený k hotspotu (bez rootu Android dovolí 4 hledání za 2 minuty),
 - umožní kameře běžet i po startu z pozadí,
 - zapne polohu jedním klepnutím,
 - volitelně zachytává veškerý provoz Wi‑Fi v monitor módu. Jen za jízdy a telefon je při tom odpojený od Wi‑Fi. Vyzkoušeno na POCO F1.

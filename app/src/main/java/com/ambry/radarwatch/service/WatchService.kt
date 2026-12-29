@@ -122,6 +122,11 @@ class WatchService : LifecycleService() {
     private lateinit var announcer: Announcer
     private lateinit var radio: RadioScanner
     private lateinit var monitor: WifiMonitor
+
+    /** On a USB adapter, beside the connection of the built-in chip. */
+    private lateinit var secondMonitor: WifiMonitor
+    @Volatile private var secondReady = false
+    @Volatile private var secondRetryAt = 0L
     private lateinit var dashcamStorage: DashcamStorage
     private lateinit var roadCamera: RoadCamera
     private lateinit var locations: LocationManager
@@ -172,6 +177,7 @@ class WatchService : LifecycleService() {
     private var lastBearing: Double? = null
     private var ridingSince = 0L
     private var capturing = false
+    private var capturingSince = 0L
     private var wifiSeenAt = 0L
     private val appReports = ReportFilter()
 
@@ -300,10 +306,18 @@ class WatchService : LifecycleService() {
         ) { settings.sound }
         radio = RadioScanner(this) { maker, id, rssi -> worker.post { onRadioHit(maker, id, rssi, checked = true) } }
         monitor = WifiMonitor(
+            RootOps::openWifiMonitor,
             onHit = { maker, mac, rssi -> worker.post { onRadioHit(maker, mac, rssi, checked = false) } },
             onUnsupported = { worker.post { settings.monitor = false; event(tr("Telefon neumí zachytávat veškerou Wi‑Fi", "This phone cannot capture all Wi‑Fi")) } },
             // As if it had just left a network: normal Wi-Fi gets a while to come back before the next try.
             onEnded = { worker.post { capturing = false; wifiSeenAt = SystemClock.elapsedRealtime() } },
+        )
+        secondMonitor = WifiMonitor(
+            RootOps::openSecondMonitor,
+            onHit = { maker, mac, rssi -> worker.post { onRadioHit(maker, mac, rssi, checked = false) } },
+            onUnsupported = {},
+            onEnded = { secondReady = false; secondRetryAt = SystemClock.elapsedRealtime() + SECOND_RETRY_MS },
+            onReady = { secondReady = it },
         )
         limits = RoadLimits(roadsOf(this))
         dashcamStorage = DashcamStorage(this)
@@ -487,6 +501,7 @@ class WatchService : LifecycleService() {
         sensors.unregisterListener(impactListener)
         radio.stop()
         monitor.stop()
+        stopSecond()
         roadCamera.release()
         waze.run(false)
         announcer.release()
@@ -685,12 +700,21 @@ class WatchService : LifecycleService() {
         if (radioOn && riding) checkBluetooth()
         // Only on a real ride, because the phone loses its normal Wi-Fi connection meanwhile.
         val network = getSystemService(ConnectivityManager::class.java).let { it.getNetworkCapabilities(it.activeNetwork) }
-        val onWifi = network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val onWifi = wifiNetworks().isNotEmpty()
         val hotspotNear = LinkState.flow.value.connected && network?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) != true
         // Counted from the last Wi-Fi: the hotspot may drop out for a moment in the middle of a ride.
         if (onWifi || hotspotNear) wifiSeenAt = now
-        val monitorOn = driving && riding && settings.radio && settings.root && settings.monitor &&
-            mayCaptureWifi(capturing, onWifi, now - maxOf(ridingSince, wifiSeenAt), hotspotNear, linkedOverWifi = LinkCode.parse(settings.linkAddress) != null)
+        val captureOn = driving && riding && settings.radio && settings.root && settings.monitor
+        val secondOn = captureOn && now >= secondRetryAt
+        // With a second chip the built-in one never has to leave the hotspot.
+        val monitorOn = captureOn && !secondReady &&
+            mayCaptureWifi(
+                capturing, onWifi, now - maxOf(ridingSince, wifiSeenAt), hotspotNear,
+                linkedOverWifi = LinkCode.parse(settings.linkAddress) != null, capturedMs = now - capturingSince,
+            )
+        if (monitorOn && !capturing) capturingSince = now
+        // The turn is over: normal Wi-Fi gets the same wait as after losing the hotspot.
+        if (capturing && !monitorOn) wifiSeenAt = now
         capturing = monitorOn
         val rootEnabled = settings.root
         ContextCompat.getMainExecutor(this).execute {
@@ -698,9 +722,15 @@ class WatchService : LifecycleService() {
             roadCamera.configure(jobs, dashcamMinutes)
             if (radioOn) radio.start(asRoot = rootEnabled) else radio.stop()
             if (monitorOn) monitor.start() else monitor.stop()
+            if (secondOn) secondMonitor.start() else stopSecond()
         }
         WatchState.flow.update { it.copy(signCameraOn = signsOn, internet = network?.label()) }
         updateScreen()
+    }
+
+    private fun stopSecond() {
+        secondMonitor.stop()
+        secondReady = false
     }
 
     /** Body cameras are heard almost only over Bluetooth. Once a ride root switches it on, or the driver learns that it is off. */
@@ -1263,6 +1293,7 @@ class WatchService : LifecycleService() {
         private const val SIGN_COOLDOWN_MS = 60_000L
         private const val SCREEN_MS = 15_000L
         private const val BANNER_MS = 8_000L
+        private const val SECOND_RETRY_MS = 60_000L
         private const val BLUETOOTH_START_MS = 10_000L
         private const val JUST_BOOTED_MS = 5 * 60_000L
         const val MAP_METERS = 10_000.0
