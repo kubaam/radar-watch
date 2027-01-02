@@ -1,0 +1,1 @@
+{"elements":[{"type":"relation","id":1762835,"tags":{"enforcement":"maxspeed","maxspeed":"80","type":"enforcement"},"members":[{"type":"node","ref":268522495,"role":"from"},{"type":"node","ref":9898889746,"role":"to"}]},{"type":"node","id":268522495,"lat":10.0008903,"lon":-84.2065497},{"type":"node","id":9898889746,"lat":10.0075649,"lon":-84.2121825}]}
